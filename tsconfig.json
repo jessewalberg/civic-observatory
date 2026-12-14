@@ -1,5 +1,5 @@
 {
-  "include": ["src/**/*.ts", "src/**/*.tsx", "server/**/*.ts", "alchemy.run.ts", "scripts/import-export.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "server/**/*.ts", "scripts/import-export.ts"],
   "compilerOptions": {
     "target": "ES2022",
     "jsx": "react-jsx",
