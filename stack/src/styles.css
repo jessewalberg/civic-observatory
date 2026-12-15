@@ -255,6 +255,24 @@ button:disabled {
 	left: -999rem;
 }
 
+.town-index {
+	margin: 1.25rem 0 0;
+	padding: 0.9rem 0;
+	border-bottom: 1px solid var(--rule);
+}
+.town-index h2 {
+	margin: 0 0 0.5rem;
+	font-size: 1.12rem;
+}
+.town-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem 1.1rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
 .filters {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));

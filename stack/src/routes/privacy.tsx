@@ -21,10 +21,12 @@ function Privacy() {
 			<p>
 				No account, no cookie, no advertising, no analytics service and no file
 				from another site. We count page requests by day and kind of page, and
-				keep a record of each request for running the site: its kind, its
-				status, how long it took. Neither holds your address, the page's address
-				or anything about your browser. Cloudflare serves the site and handles
-				each request to do so.
+				keep a record of each request for running the site: its kind, whether
+				the caller looks like a browser or an automated crawler, a coarse
+				referrer category (such as search, this site, or direct), its status,
+				and how long it took. None of this holds your internet address, the
+				page's address, the referring URL or host, or your browser's user-agent
+				string. Cloudflare serves the site and handles each request to do so.
 			</p>
 			<h2>Signing up</h2>
 			<p>

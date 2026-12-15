@@ -151,7 +151,7 @@ function listStatements(search: ListSearch, now: string) {
 
 export interface Docket {
 	release: Release | null;
-	towns: Town[];
+	towns: (Town & { items: number })[];
 	signupOpen: boolean;
 	list: ItemList;
 }
@@ -159,13 +159,22 @@ export interface Docket {
 /** The front page. Null: no such page, or no such town. */
 export async function readDocket(search: ListSearch): Promise<Docket | null> {
 	const now = today();
-	const [release, towns, settings, count, rows] = await read(
+	const [release, towns, townCounts, settings, count, rows] = await read(
 		env.DB.prepare(RELEASE),
 		env.DB.prepare(`${TOWNS} ORDER BY t.town`),
+		env.DB.prepare(
+			"SELECT town_slug, count(*) AS n FROM items GROUP BY town_slug",
+		),
 		env.DB.prepare("SELECT signup_open FROM settings WHERE id = 1"),
 		...listStatements(search, now),
 	);
-	const known = (towns ?? []).map(townOf);
+	const byTown = new Map(
+		(townCounts ?? []).map((row) => [String(row.town_slug), Number(row.n)]),
+	);
+	const known = (towns ?? []).map((row) => {
+		const town = townOf(row);
+		return { ...town, items: byTown.get(town.slug) ?? 0 };
+	});
 	if (search.town && !known.some(({ slug }) => slug === search.town))
 		return null;
 	const list = listOf(
@@ -319,18 +328,27 @@ export async function readCoverage(): Promise<Coverage> {
 	};
 }
 
-/** The sitemap's towns and items, in a fixed order. */
+/** The sitemap's release date, towns and items, in a fixed order. */
 export async function readAddresses(): Promise<{
+	generatedAt: string | null;
 	towns: string[];
-	items: string[];
+	items: { id: string; collectedAt: string }[];
 }> {
-	const [towns, items] = await read(
+	const [release, towns, items] = await read(
+		env.DB.prepare(
+			"SELECT generated_at FROM releases ORDER BY seq DESC LIMIT 1",
+		),
 		env.DB.prepare("SELECT slug FROM towns ORDER BY slug"),
-		env.DB.prepare("SELECT id FROM items ORDER BY id"),
+		env.DB.prepare("SELECT id, collected_at FROM items ORDER BY id"),
 	);
+	const generatedAt = release?.[0]?.generated_at;
 	return {
+		generatedAt: typeof generatedAt === "string" ? generatedAt : null,
 		towns: (towns ?? []).map((row) => String(row.slug)),
-		items: (items ?? []).map((row) => String(row.id)),
+		items: (items ?? []).map((row) => ({
+			id: String(row.id),
+			collectedAt: String(row.collected_at),
+		})),
 	};
 }
 

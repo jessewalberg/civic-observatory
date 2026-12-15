@@ -24,9 +24,9 @@ export const Route = createFileRoute("/item/$id")({
 		const { item } = loaderData;
 		return pageHead({
 			path: `/item/${item.id}`,
-			title: `${cut(placeOf(item), 70)}, ${item.town}: ${cut(item.statusLabel, 50)}, ${longDate(item.meetingDate)} | ${SITE_NAME}`,
+			title: `${cut(placeOf(item), 60)}, ${item.town}, CT: ${cut(item.statusLabel, 45)}, ${longDate(item.meetingDate)} | ${SITE_NAME}`,
 			description: cut(
-				`${item.town} ${item.board}, ${longDate(item.meetingDate)}. ${item.request} ${item.outcome}`,
+				`${item.town}, CT ${item.board} (${longDate(item.meetingDate)}): ${item.request} ${item.outcome}`,
 				200,
 			),
 		});
@@ -70,7 +70,9 @@ function ItemPage({ item }: { item: Item }) {
 				<a href={`/town/${item.townSlug}`}>{item.town}</a>
 				<span>{boardOf(item)}</span>
 			</p>
-			<h1>{placeOf(item)}</h1>
+			<h1>
+				{placeOf(item)}, {item.town}, CT
+			</h1>
 			<dl className="facts">
 				<Fact term="Matter">{item.request}</Fact>
 				<Fact term="Status">

@@ -196,6 +196,13 @@ no public text says.
     cf "/accounts/$ACCOUNT/analytics_engine/sql" --data "SELECT blob3 AS route, sum(_sample_interval) AS n, quantileWeighted(0.5)(double4, _sample_interval) AS rows_p50, max(double4) AS rows_max, quantileWeighted(0.95)(double2, _sample_interval) AS ms_p95 FROM civic_docket_requests WHERE blob1 = 'preview' AND timestamp > NOW() - INTERVAL '1' HOUR GROUP BY route"
     ```
 
+    Weekly browser vs. bot page views by `pageKind` (`blob8`) and `referrerBucket` (`blob10`), using the same read-only
+    Account Analytics Read token:
+
+    ```sh
+    cf "/accounts/$ACCOUNT/analytics_engine/sql" --data "SELECT blob8 AS page_kind, blob9 AS caller_class, blob10 AS referrer_bucket, sum(_sample_interval) AS n FROM civic_docket_requests WHERE blob1 = 'production' AND blob3 = 'ssr' AND blob4 = 'GET' AND double1 = 200 AND blob8 <> '' AND timestamp > NOW() - INTERVAL '7' DAY GROUP BY page_kind, caller_class, referrer_bucket ORDER BY page_kind, caller_class, referrer_bucket"
+    ```
+
     CPU per request: the Worker's Metrics page, or the GraphQL Analytics API's `workersInvocationsAdaptive`
     (`quantiles { cpuTimeP50 cpuTimeP99 }`).
 12. **The logs.** The Worker's log lines are our records and nothing else: no URL, query, address or email. Invocation logs
@@ -291,8 +298,11 @@ The run is green and the domain is on the new Worker. Read, and record:
    nothing else. `…/subdomain` says both `false`.
 5. `bun run report --stage production`: sign-up closed, 0 sign-ups.
 6. A browser: home, a filter, an item, its town, method, privacy: no console error. A phone.
-7. The log lines and `civic_docket_requests`: no URL, query, address, email.
+7. The log lines and `civic_docket_requests`: no URL, query, address, email, raw user-agent, or raw referer host.
 8. `https://civicobservatory.com/_serverFn/x` is 403.
+9. **IndexNow (once, only when approved on the launch card):** first verify with `bun scripts/submit-indexnow.ts --dry-run`
+   that the live key file and `/sitemap.xml` pass, then run `bun scripts/submit-indexnow.ts --send` once to submit the live
+   sitemap URLs to IndexNow (`200` or `202` expected; never retry automatically). Never run on non-production stages.
 
 The old Worker and its data stay as they are for 14 days (section 10).
 

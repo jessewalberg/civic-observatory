@@ -31,11 +31,11 @@ export const Route = createFileRoute("/")({
 		return pageHead({
 			path: listPath(search, list.page),
 			title: words
-				? `Docket: ${words}${page} | ${SITE_NAME}`
-				: `Tolland County development docket${page} | ${SITE_NAME}`,
+				? `Tolland County, CT docket: ${words}${page} | ${SITE_NAME}`
+				: `Tolland County, CT planning, zoning & wetlands docket${page} | ${SITE_NAME}`,
 			description: words
-				? `${list.total} docket items in ${COUNTY}: ${words}${page}. Each with its outcome, the source's own words and a link to the document.`
-				: `Planning, zoning, wetlands and land-use items from the public agendas and minutes of ${towns.length} towns in ${COUNTY}${page}.`,
+				? `${list.total} planning, zoning and wetlands docket items in Tolland County, CT: ${words}${page}. Each with its outcome, the source's own words and a link to the document.`
+				: `Planning and zoning, wetlands and land-use filings from the public agendas and minutes of ${towns.length} towns in Tolland County, CT${page}.`,
 			...(words ? { robots: "noindex, follow" as const } : {}),
 		});
 	},
@@ -51,13 +51,28 @@ function Home() {
 	const oldest = list.items.at(-1)?.meetingDate;
 	return (
 		<main>
-			<h1>Tolland County development docket</h1>
+			<h1>Tolland County, CT planning, zoning & wetlands docket</h1>
 			<p className="lede">
 				What land-use boards in the {towns.length > 0 ? towns.length : ""} towns
 				of {COUNTY}, took up and decided, from their public agendas and minutes,
 				for builders, realtors, land-use lawyers, engineers and neighbors.
 			</p>
 			<SignUp open={signupOpen} towns={towns} />
+			{towns.length > 0 ? (
+				<nav className="town-index" aria-label="Towns">
+					<h2>Towns</h2>
+					<ul className="town-list">
+						{towns.map(({ slug, town, collected, items }) => (
+							<li key={slug}>
+								<a href={`/town/${slug}`}>{town}</a>{" "}
+								<span className="note">
+									({collected ? items : "not collected"})
+								</span>
+							</li>
+						))}
+					</ul>
+				</nav>
+			) : null}
 			<section id={LIST}>
 				<h2>The docket{words ? `: ${words}` : ""}</h2>
 				{release ? (

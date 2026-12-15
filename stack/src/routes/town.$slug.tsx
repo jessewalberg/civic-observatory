@@ -28,10 +28,10 @@ export const Route = createFileRoute("/town/$slug")({
 		const page = list.page > 1 ? `, page ${list.page}` : "";
 		return pageHead({
 			path: townPath(town.slug, list.page),
-			title: `${town.town} development docket${page} | ${SITE_NAME}`,
+			title: `${town.town}, CT planning, zoning & wetlands docket${page} | ${SITE_NAME}`,
 			description: town.collected
-				? `${list.total} planning, zoning, wetlands and land-use items of ${town.town}, ${COUNTY}${page}, and what is and is not collected there.`
-				: `${town.town}, ${COUNTY}, is not collected in this docket. This page says why.`,
+				? `${list.total} planning and zoning, wetlands and land-use filings in ${town.town}, CT (${COUNTY})${page}, with board coverage and source links.`
+				: `${town.town}, CT (${COUNTY}) planning and zoning, wetlands and land-use boards are not collected in this docket. This page says why.`,
 		});
 	},
 	component: TownRoute,
@@ -59,7 +59,7 @@ function TownRoute() {
 		: boards.find(({ note }) => note)?.note;
 	return (
 		<main>
-			<h1>{town.town} development docket</h1>
+			<h1>{town.town}, CT planning, zoning & wetlands docket</h1>
 			{town.collected ? (
 				<p className="lede">
 					{list.total === 0

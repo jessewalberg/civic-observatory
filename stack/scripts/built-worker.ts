@@ -24,7 +24,24 @@ export interface WorkerSettings {
 	https?: boolean;
 	/** Bind another, empty database: every read fails. */
 	noData?: boolean;
+	/** Capture REQUEST_RECORDS.writeDataPoint calls into worker.dataPoints. */
+	captureRecords?: boolean;
 }
+
+export interface RecordedDataPoint {
+	indexes?: string[];
+	blobs?: string[];
+	doubles?: number[];
+}
+
+const RECORDS_WORKER = `const log = console.log;
+export default function () {
+	return {
+		writeDataPoint(point) {
+			log.call(console, "__AE_POINT__" + JSON.stringify(point));
+		},
+	};
+}`;
 
 function tool(command: string, args: string[]) {
 	const result = spawnSync(`node_modules/.bin/${command}`, args, {
@@ -102,12 +119,28 @@ export async function startBuiltWorker(
 	const egress: string[] = [];
 	/** Lines the Worker wrote to its console. */
 	const lines: string[] = [];
+	/** Analytics Engine data points captured when settings.captureRecords is true. */
+	const dataPoints: RecordedDataPoint[] = [];
 	const read = (stream: Readable) => {
 		let rest = "";
 		stream.on("data", (chunk: Buffer) => {
 			const parts = (rest + chunk.toString("utf8")).split("\n");
 			rest = parts.pop() ?? "";
-			lines.push(...parts);
+			for (const part of parts) {
+				if (part.startsWith("__AE_POINT__")) {
+					try {
+						dataPoints.push(
+							JSON.parse(
+								part.slice("__AE_POINT__".length),
+							) as RecordedDataPoint,
+						);
+					} catch {
+						// Ignore malformed debug output.
+					}
+				} else {
+					lines.push(part);
+				}
+			}
 		});
 	};
 
@@ -149,6 +182,9 @@ export async function startBuiltWorker(
 					...(settings.limit === "broken"
 						? { serviceBindings: { [CALLS.binding]: "ops" } }
 						: {}),
+					...(settings.captureRecords
+						? { wrappedBindings: { REQUEST_RECORDS: "records" } }
+						: {}),
 					outboundService(request: { method: string; url: string }) {
 						const url = new URL(request.url);
 						egress.push(`${request.method} ${url.origin}${url.pathname}`);
@@ -162,6 +198,15 @@ export async function startBuiltWorker(
 					d1Databases: worker.d1Databases,
 					script: BATCH_WORKER,
 				},
+				...(settings.captureRecords
+					? [
+							{
+								name: "records",
+								modules: true,
+								script: RECORDS_WORKER,
+							},
+						]
+					: []),
 			],
 		} as ConstructorParameters<typeof Miniflare>[0];
 	}
@@ -208,6 +253,7 @@ export async function startBuiltWorker(
 
 	return {
 		base,
+		dataPoints,
 		egress,
 		lines,
 		send,
