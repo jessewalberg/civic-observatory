@@ -201,6 +201,7 @@ async function pagination(
 	bundle: BundleFile,
 	townPath: string,
 ) {
+	const head = commit();
 	for (const path of ["/", townPath]) {
 		const total =
 			path === "/"
@@ -226,17 +227,45 @@ async function pagination(
 			"2.0",
 			"2e0",
 			"two",
+			"abc",
 			"2&page=3",
 			"%222%22",
 			"null",
 		]) {
 			const page = await read(worker, `${path}?page=${value}`);
+			const titleCount = (page.html.match(/<title\b/gi) ?? []).length;
 			must(
-				page.status === 404 && !page.entries.length,
-				`${path}?page=${value} must return 404, got ${page.status}`,
+				page.status === 404 &&
+					!page.entries.length &&
+					page.main.includes("Page not found") &&
+					page.references.includes("/") &&
+					titleCount === 1 &&
+					page.title === `Page not found | ${SITE_NAME}` &&
+					page.meta.get("robots") === "noindex" &&
+					page.meta.get("commit") === head &&
+					page.headers.get("x-commit-sha") === head,
+				`${path}?page=${value} must return docket 404 page, got ${page.status}, title="${page.title}" (${titleCount}), robots="${page.meta.get("robots") ?? ""}"`,
 			);
+			for (const [name, pattern] of HEADERS)
+				must(
+					pattern.test(page.headers.get(name) ?? ""),
+					`${path}?page=${value}: ${name} is "${page.headers.get(name)}"`,
+				);
 		}
-		expect(true, `${path} rejects malformed and out-of-range pages`);
+		const headRes = await worker.send(`${path}?page=10001`, { method: "HEAD" });
+		must(
+			headRes.status === 404 && (await headRes.text()) === "",
+			`HEAD ${path}?page=10001 answers 404 with empty body`,
+		);
+		for (const [name, pattern] of HEADERS)
+			must(
+				pattern.test(headRes.headers.get(name) ?? ""),
+				`HEAD ${path}?page=10001: ${name} is "${headRes.headers.get(name)}"`,
+			);
+		expect(
+			true,
+			`${path} rejects malformed and out-of-range pages with the docket 404 page and headers`,
+		);
 	}
 }
 
@@ -1032,6 +1061,36 @@ async function broken(worker: BuiltWorker, paths: Record<string, string>) {
 	);
 	for (const path of ["/privacy", "/terms"])
 		must((await read(worker, path)).status === 200, `${path} without D1`);
+	for (const path of [
+		"/?page=10001",
+		"/?page=02",
+		"/?page=abc",
+		"/?page=2&page=3",
+		`${paths.town}?page=10001`,
+		`${paths.town}?page=02`,
+		`${paths.town}?page=abc`,
+		`${paths.town}?page=2&page=3`,
+	]) {
+		const page = await read(worker, path);
+		const titleCount = (page.html.match(/<title\b/gi) ?? []).length;
+		must(
+			page.status === 404 &&
+				page.main.includes("Page not found") &&
+				titleCount === 1 &&
+				page.title === `Page not found | ${SITE_NAME}` &&
+				page.meta.get("robots") === "noindex",
+			`${path} without D1 answers ${page.status}, title="${page.title}" (${titleCount})`,
+		);
+		for (const [name, pattern] of HEADERS)
+			must(
+				pattern.test(page.headers.get(name) ?? ""),
+				`${path} without D1: ${name} is "${page.headers.get(name)}"`,
+			);
+	}
+	expect(
+		true,
+		"bad page numbers answer with the docket 404 page and headers without a database read",
+	);
 	expect(
 		true,
 		"when D1 cannot answer, a page answers 503, says that it could not be loaded and nothing of the inside, and so does health",
@@ -1061,6 +1120,7 @@ try {
 		"/pricing",
 		"/no-such-page",
 		"/?page=999",
+		"/?page=10001",
 		"/item/no-such-item",
 		"/town/no-such-town",
 	]);

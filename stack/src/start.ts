@@ -9,6 +9,7 @@ import { MAX_CALL_BYTES } from "@/lib/limits";
 import { pageKind } from "@/lib/page-kind";
 import { OLD_FUNCTIONS } from "@/lib/site";
 import { env } from "@/server/env";
+import { notFoundResponse } from "@/server/not-found";
 import { bodyWithin, isReadable, overLimit } from "@/server/rate-limit";
 import { commitSha } from "@/server/release";
 import { countPage } from "@/server/signup";
@@ -70,7 +71,7 @@ const listPages = createMiddleware({ type: "request" }).server(
 				pages.length > 1 ||
 				(pages.length === 1 && readPage(pages[0]) === undefined)
 			)
-				return new Response("Not found", { status: 404 });
+				return notFoundResponse(request);
 		}
 		return next();
 	},

@@ -1,6 +1,43 @@
 // The pages that have little to say: not found, failed, gone.
 import type { ReactNode } from "react";
-import { plainHead } from "@/lib/site";
+import { CONTACT, COUNTY, plainHead, SITE_NAME } from "@/lib/site";
+
+/** Where the skip link goes: one document, so a fixed ID. */
+const CONTENT = "content";
+
+export function SiteChrome({ children }: { children: ReactNode }) {
+	return (
+		<>
+			<a className="skip" href={`#${CONTENT}`}>
+				Skip to content
+			</a>
+			<header className="masthead">
+				<a href="/" className="brand">
+					{SITE_NAME}
+				</a>
+				<nav aria-label="Site">
+					<a href="/">Docket</a>
+					<a href="/method">Method</a>
+				</nav>
+			</header>
+			<div id={CONTENT} tabIndex={-1}>
+				{children}
+			</div>
+			<footer className="colophon">
+				<p>
+					{COUNTY}. Not a town's website, not a legal notice and not legal
+					advice: the town's own document is the record.
+				</p>
+				<nav aria-label="About">
+					<a href="/method">Method</a>
+					<a href="/privacy">Privacy</a>
+					<a href="/terms">Terms</a>
+					<a href={`mailto:${CONTACT}`}>{CONTACT}</a>
+				</nav>
+			</footer>
+		</>
+	);
+}
 
 export function PlainPage({
 	heading,
