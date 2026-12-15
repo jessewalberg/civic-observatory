@@ -688,7 +688,11 @@ async function twoTabs() {
 		const [first, second] = reverse ? [b, a] : [a, b];
 		await remove(first).click();
 		await first.getByText("Done.").waitFor();
-		await second.reload({ waitUntil: "networkidle" });
+		await second.reload();
+		// Wait for hydration, including the failure case where the form returns.
+		await remove(second)
+			.or(second.locator('form[data-ready="true"]'))
+			.waitFor();
 		const rows = await app().sql("SELECT email FROM signups");
 		expect(
 			rows.length === 1 &&
