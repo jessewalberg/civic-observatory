@@ -15,14 +15,10 @@ flowchart TD
     Runtime --> Model[OpenRouter model gateway]
     Runtime --> Mail[Cloudflare Email Sending]
     Runtime --> Stripe[Stripe test mode]
-    Alchemy[Alchemy isolated staging definitions] -.-> Worker
-    Alchemy -.-> D1
-    Alchemy -.-> R2
 ```
 
 ## Source boundaries
 
-- `alchemy.run.ts`: staging-only resource graph, private bucket, protected D1/R2 deletion, no production route or automatic deployment.
 - `src/server.ts`: Worker HTTP and scheduled-event entrypoint. Auth, RPC and uploads are server-only paths; remaining requests use TanStack SSR.
 - `server/procedure.ts`: Effect procedure definitions and context; `server/contract.ts`: lightweight client contracts.
 - `scripts/generate-api.mjs`: typed references and server-only registry from exported native procedures. No implementation is shipped through a browser reference.
@@ -47,7 +43,7 @@ Documents use a private R2 binding. Authenticated upload validates type/size/quo
 
 The enabled schedules remain immediate alerts every five minutes, newly-past meetings at 07:00 UTC, daily digests at 08:00 UTC and Monday weekly digests at 08:00 UTC. A minute trigger drains due outbox entries. Formerly commented-out scraping/cleanup schedules are not silently enabled. Bulk discovery/probing, summaries and recipient delivery fan out into child jobs. Each invocation claims one job with a fenced token and 20-minute lease, beyond the scheduled Worker's 15-minute limit. Failures retain sanitized actual error details and history. Expired claims become interrupted, never automatically reclaimable. `/admin/jobs` exposes failed/interrupted/exhausted work and requires an explicit provider-effects check plus a reconciliation note before retry; there is no five-attempt abandonment. Completed records deduplicate repeated cron events. External providers do not gain an invented exactly-once guarantee: ambiguous work needs reconciliation before replay.
 
-`OUTBOUND_ENABLED` defaults to false for development. Every source fetch, including Legistar, discovery and document hydration, checks it before DNS/network work. Public IPv4/IPv6 and DNS answers are verified at each manually followed redirect; private/local/credentialed/non-HTTP/nonstandard-port addresses are rejected. Keep Cloudflare public fetch egress without private/VPC bindings. Alchemy staging enables its workers.dev URL and outbound transport only with dedicated mail credentials, a verified sender and one approved test recipient; all schedules stay disabled and no model key is bound. Local smoke intercepts provider/public-source traffic at the runtime network boundary and sends no real mail or paid requests.
+`OUTBOUND_ENABLED` defaults to false for development. Every source fetch, including Legistar, discovery and document hydration, checks it before DNS/network work. Public IPv4/IPv6 and DNS answers are verified at each manually followed redirect; private/local/credentialed/non-HTTP/nonstandard-port addresses are rejected. Keep Cloudflare public fetch egress without private/VPC bindings. The root Alchemy staging config (`alchemy.run.ts` and `infra:staging`) has been removed; guarded deployment lives in `stack/`. Local smoke intercepts provider/public-source traffic at the runtime network boundary and sends no real mail or paid requests.
 
 Stripe checkout/portal require a test key. Webhooks verify the raw body with Web Crypto, reject live events, and atomically commit event-ID receipts with private entitlement writes. Duplicate IDs do nothing; a failed mapping/write rolls back its receipt so provider retries remain possible. Current billing periods come from Stripe subscription items, not invented zero timestamps. Imported live customer/subscription identifiers cannot be overwritten or used by test checkout.
 
@@ -57,4 +53,4 @@ See `README.md` for the bounded real-surface checks, offline migration compiler,
 
 No unit tests, unit-test tooling, or unit-test gates. This includes delegated work and future reviews (Jesse, 2026-10-09).
 
-Reference contracts: [Alchemy TanStack Start/D1 bindings](https://v1.alchemy.run/providers/cloudflare/tanstack-start), [Alchemy D1 migrations](https://v1.alchemy.run/providers/cloudflare/d1-database), [Effect runtime](https://effect.website/docs/runtime/), [Better Auth's native D1 setup](https://better-auth.com/docs/concepts/database#programmatic-migrations), and [D1 transactional batches](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch).
+Reference contracts: [Effect runtime](https://effect.website/docs/runtime/), [Better Auth's native D1 setup](https://better-auth.com/docs/concepts/database#programmatic-migrations), and [D1 transactional batches](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch).

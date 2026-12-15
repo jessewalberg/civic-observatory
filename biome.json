@@ -7,7 +7,6 @@
 			"src/**/*",
 			"server/**/*",
 			"scripts/**/*",
-			"alchemy.run.ts",
 			"vite.config.ts",
 			"!stack",
 			"!src/routeTree.gen.ts",

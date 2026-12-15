@@ -468,10 +468,7 @@ serves an older commit than `main`'s head: compare the live commit with the last
 (`git log -1 --format=%H main -- stack .github/workflows/production.yml`). `deploy.yml` keeps its two jobs for pull requests and
 `main`; it has no secret and deploys nothing.
 
-**What goes with the launch pull request, and is not done before it:** the root `package.json`'s `infra:staging` script and the
-root `alchemy.run.ts`. They use Alchemy 0.94 without this folder's guard, and would put an old staging Worker on `workers.dev` with
-no Access in front of it. Until they go, "nothing deploys but through the guard" is true of `stack/` and the workflows, not of the
-whole tree. After that the root app is deployed by nothing any more.
+**Removed ahead of the launch pull request:** the root `package.json`'s `infra:staging` script (and root `alchemy` 0.94 devDependency) and the root `alchemy.run.ts`. They used Alchemy 0.94 without this folder's guard, and could have put an old staging Worker on `workers.dev` with no Access in front of it. Now "nothing deploys but through the guard" holds for the whole tree, and the root app is deployed by nothing any more.
 
 ## 13. Record
 

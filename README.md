@@ -7,7 +7,7 @@ Municipal meeting discovery, source-backed summaries, subscriptions and alerts.
 | Surface | Implementation |
 | --- | --- |
 | Application | TanStack Start on Cloudflare Workers |
-| Infrastructure | Alchemy, isolated staging resources only |
+| Infrastructure | None in root (removed; deployment lives in `stack/` behind its guard) |
 | Server | Effect procedures and typed same-origin requests |
 | Data | D1, indexed JSON entity records and FTS5 |
 | Sign-in | Better Auth with D1 sessions and email/password |
@@ -71,8 +71,8 @@ Existing sessions and password hashes are not copied. Imported accounts require 
 
 ## Live cutover needs a separate approval
 
-- Provision isolated resources with Alchemy only after approval; this errand does not run it. `bun run infra:staging` enables only `civic-observatory-stack-staging.<account-subdomain>.workers.dev`, using [Alchemy's Worker URL setting](https://v1.alchemy.run/providers/cloudflare/worker). It rejects other stages, non-staging origins and live Stripe keys. There are no production DNS routes/domains; D1/R2 destruction is disabled.
-- Supply `APP_URL` as that exact HTTPS staging origin, a fresh `BETTER_AUTH_SECRET` of at least 32 characters, dedicated least-privilege `EMAIL_API_TOKEN`, `EMAIL_ACCOUNT_ID`, verified `EMAIL_FROM_ADDRESS`, and Jesse-approved `STAGING_MAIL_TO`. Optional Stripe key/webhook/price settings must be test-mode. The test recipient is the staging administrator address; native verification still precedes admin bootstrap. Never use the infrastructure token for mail. Staging enables outbound transport for the recovery rehearsal but has no model key, rejects mail to every other recipient, and keeps all scheduled work disabled.
+- The root `alchemy.run.ts` and `infra:staging` script (Alchemy 0.94 without a guard) have been removed so nothing deploys the root app. Infrastructure and release controls live in `stack/` (`stack/docs/runbooks/release.md`).
+- Supply `APP_URL` as the exact HTTPS origin of an approved isolated staging target, a fresh `BETTER_AUTH_SECRET` of at least 32 characters, dedicated least-privilege `EMAIL_API_TOKEN`, `EMAIL_ACCOUNT_ID`, verified `EMAIL_FROM_ADDRESS`, and Jesse-approved `STAGING_MAIL_TO`. Optional Stripe key/webhook/price settings must be test-mode. The test recipient is the staging administrator address; native verification still precedes admin bootstrap. Never use the infrastructure token for mail. Staging enables outbound transport for the recovery rehearsal but has no model key, rejects mail to every other recipient, and keeps all scheduled work disabled.
 - Rehearse the snapshot and blob migration on an empty staging target; production record counts, data sizes, source platform availability and runtime timings are **unmeasured** here.
 - On the approved isolated staging URL, request a reset for the approved test account, observe the provider's accepted delivery and inbox receipt, follow the link back to that exact staging origin, reset the password and sign in. Prove verification, required social/MFA paths and test checkout/portal too. Paid model/OCR verification needs separate approval and configuration; it is not enabled by staging setup. Local transport fixtures deliberately send no messages and are not evidence of remote delivery.
 - Decide a write-freeze window, take a final consistent snapshot, revalidate the new data and ownership, then separately approve routing changes, webhook changes and scheduler handoff. Do not run both systems' mail/scrape schedulers concurrently. Keep the old deployments/data intact for rollback; reconciling any post-cutover writes is required before rolling back routing.
