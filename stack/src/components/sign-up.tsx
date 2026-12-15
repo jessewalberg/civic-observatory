@@ -8,7 +8,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { ROLES, type Town } from "@/lib/docket";
-import { TOKEN_KEY } from "@/lib/site";
+import { SIGN_UP, TOKEN_KEY } from "@/lib/site";
 import { sendIntent, sendRemoval, submitSignup } from "@/server/functions";
 
 /** What the button says, word for word. */
@@ -61,8 +61,12 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 		if (said) line.current?.scrollIntoView({ block: "nearest" });
 	}, [said]);
 	return (
-		<section className="sign-up">
-			<h2>{token ? "This browser signed up" : "Sign up"}</h2>
+		<section id={SIGN_UP} className="sign-up">
+			<h2>
+				{token
+					? "This browser signed up"
+					: "Get Tolland County land-use alerts"}
+			</h2>
 			{token ? (
 				<SignedUp token={token} say={setSaid} />
 			) : open ? (
@@ -140,8 +144,9 @@ function SignUpForm({
 	return (
 		<form method="post" onSubmit={submit} data-ready={ready}>
 			<p>
-				Leave an address and the towns you follow, and we will write when email
-				alerts start. No email is sent now.
+				Pick the towns you follow. We will email you when weekly source-linked
+				digests start, and you can flag interest in instant alerts once you sign
+				up. No email is sent now.
 			</p>
 			<div className="fields">
 				<label>

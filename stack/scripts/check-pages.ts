@@ -231,6 +231,10 @@ async function otherAnswers(worker: BuiltWorker) {
 	);
 	for (const path of [
 		"/no-such-page",
+		"/?page=999",
+		"/item/no-such-item",
+		"/town/no-such-town",
+		"/?town=no-such-town",
 		"/exploration",
 		"/item",
 		"/town",
@@ -238,9 +242,14 @@ async function otherAnswers(worker: BuiltWorker) {
 		"/api/no-such",
 	]) {
 		const page = await read(worker, path);
+		const titleCount = (page.html.match(/<title\b/gi) ?? []).length;
 		must(
-			page.status === 404 && page.main.includes("Page not found"),
-			`${path} answers ${page.status}, not 404 with a plain page`,
+			page.status === 404 &&
+				page.main.includes("Page not found") &&
+				titleCount === 1 &&
+				page.title === `Page not found | ${SITE_NAME}` &&
+				page.meta.get("robots") === "noindex",
+			`${path} answers ${page.status}, title="${page.title}" (${titleCount}), robots="${page.meta.get("robots") ?? ""}"`,
 		);
 		for (const [name, value] of HEADERS)
 			must(
@@ -248,7 +257,10 @@ async function otherAnswers(worker: BuiltWorker) {
 				`${path}: ${name} is "${page.headers.get(name)}"`,
 			);
 	}
-	expect(true, "a path that was never there answers 404 with a plain page");
+	expect(
+		true,
+		"every 404 (unknown path, page past the last, unknown item, unknown town) answers 404 with its own title and noindex",
+	);
 	const health = await worker.send("/api/health");
 	const body = (await health.json()) as Record<string, unknown>;
 	expect(
@@ -350,13 +362,21 @@ async function inChromium(
 				)
 					errors.push(message.text());
 			});
-			await page.goto(`${worker.base()}${path}`, { waitUntil: "networkidle" });
+			const response = await page.goto(`${worker.base()}${path}`, {
+				waitUntil: "networkidle",
+			});
 			const found = await page.evaluate(() => {
 				const colors = (element: Element) => {
 					const style = getComputedStyle(element);
 					return [style.color, getComputedStyle(document.body).backgroundColor];
 				};
 				return {
+					title: document.title,
+					titleCount: document.querySelectorAll("title").length,
+					robots:
+						document
+							.querySelector('meta[name="robots"]')
+							?.getAttribute("content") ?? null,
 					wide: document.documentElement.scrollWidth,
 					spills: [...document.querySelectorAll("main *")]
 						.filter(
@@ -417,6 +437,13 @@ async function inChromium(
 				`${path} ${colorScheme}: contrast ${least.toFixed(2)}`,
 			);
 			must((await context.cookies()).length === 0, `${path}: a cookie`);
+			if (response?.status() === 404)
+				must(
+					found.titleCount === 1 &&
+						found.title === `Page not found | ${SITE_NAME}` &&
+						found.robots === "noindex",
+					`${path} in Chromium: title="${found.title}" (${found.titleCount}), robots="${found.robots ?? ""}"`,
+				);
 			await page.close();
 		}
 		expect(
@@ -432,53 +459,74 @@ async function withoutScript(
 	browser: Browser,
 	worker: BuiltWorker,
 	bundle: BundleFile,
+	paths: Record<string, string>,
 ) {
+	await worker.sql("UPDATE settings SET signup_open = 1");
 	const context = await browser.newContext({ javaScriptEnabled: false });
-	const page = await context.newPage();
-	await page.goto(worker.base());
-	const total = bundle.items.length;
-	const shown = await page.locator(".entry").count();
-	must(shown === Math.min(25, total), `${shown} items without a script`);
-	const decisions = bundle.items.filter(({ kind }) => kind === "decision");
-	const town = decisions[0]?.town as string;
-	const wanted = decisions.filter((item) => item.town === town).length;
-	await page.selectOption('select[name="town"]', slug(town));
-	await page.selectOption('select[name="kind"]', "decision");
-	await page.locator('.filters button[type="submit"]').click();
-	must(
-		(await page.locator("#docket h2").innerText()).includes(
-			`${town}, decision`,
-		) &&
-			(await page.locator(".entry").count()) === Math.min(25, wanted) &&
-			(await page.locator('select[name="town"]').inputValue()) === slug(town),
-		`the filters without a script: ${await page.locator("#docket h2").innerText()}`,
-	);
-	await page.goto(worker.base());
-	await page.locator('a[rel="next"]').click();
-	must(
-		(await page.locator(".pages").innerText()).includes("Page 2 of"),
-		"Older",
-	);
-	await page.locator('a[rel="prev"]').click();
-	must(
-		(await page.locator(".pages").innerText()).includes("Page 1 of"),
-		"Newer",
-	);
-	await page.locator(".entry h3 a").first().click();
-	must(
-		(await page.locator("blockquote").innerText()).length > 0 &&
-			(await page.locator("h1").count()) === 1,
-		"an item without a script",
-	);
-	expect(
-		true,
-		"the list, its filters, its pages and an item work without a script",
-	);
-	await context.close();
+	try {
+		const page = await context.newPage();
+		await page.goto(worker.base());
+		const total = bundle.items.length;
+		const shown = await page.locator(".entry").count();
+		must(shown === Math.min(25, total), `${shown} items without a script`);
+		const decisions = bundle.items.filter(({ kind }) => kind === "decision");
+		const town = decisions[0]?.town as string;
+		const wanted = decisions.filter((item) => item.town === town).length;
+		await page.selectOption('select[name="town"]', slug(town));
+		await page.selectOption('select[name="kind"]', "decision");
+		await page.locator('.filters button[type="submit"]').click();
+		must(
+			(await page.locator("#docket h2").innerText()).includes(
+				`${town}, decision`,
+			) &&
+				(await page.locator(".entry").count()) === Math.min(25, wanted) &&
+				(await page.locator('select[name="town"]').inputValue()) === slug(town),
+			`the filters without a script: ${await page.locator("#docket h2").innerText()}`,
+		);
+		await page.goto(worker.base());
+		await page.locator('a[rel="next"]').click();
+		must(
+			(await page.locator(".pages").innerText()).includes("Page 2 of"),
+			"Older",
+		);
+		await page.locator('a[rel="prev"]').click();
+		must(
+			(await page.locator(".pages").innerText()).includes("Page 1 of"),
+			"Newer",
+		);
+		await page.locator(".entry h3 a").first().click();
+		must(
+			(await page.locator("blockquote").innerText()).length > 0 &&
+				(await page.locator("h1").count()) === 1,
+			"an item without a script",
+		);
+		for (const from of [paths.town as string, paths.item as string]) {
+			await page.goto(`${worker.base()}${from}`);
+			await page.locator('a[href="/#sign-up"]').first().click();
+			const url = new URL(page.url());
+			must(
+				url.pathname === "/" &&
+					url.hash === "#sign-up" &&
+					(await page.locator("#sign-up form").count()) === 1,
+				`${from} without a script: sign-up link lands on /#sign-up`,
+			);
+		}
+		expect(
+			true,
+			"the list, its filters, its pages, an item and the town/item sign-up links work without a script",
+		);
+	} finally {
+		await context.close();
+		await worker.sql("UPDATE settings SET signup_open = 0");
+	}
 }
 
 /** The keyboard, and what a screen reader is told. */
-async function keyboard(browser: Browser, worker: BuiltWorker) {
+async function keyboard(
+	browser: Browser,
+	worker: BuiltWorker,
+	paths: Record<string, string>,
+) {
 	await worker.sql("UPDATE settings SET signup_open = 1");
 	const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
 	await page.goto(worker.base(), { waitUntil: "networkidle" });
@@ -541,11 +589,22 @@ async function keyboard(browser: Browser, worker: BuiltWorker) {
 	);
 	await page.getByRole("button", { name: "Remove my address" }).press("Enter");
 	await page.getByText("Done.").waitFor();
+	// Town and item sign-up links land on the form with JS on.
+	for (const from of [paths.town as string, paths.item as string]) {
+		await page.goto(`${worker.base()}${from}`, { waitUntil: "networkidle" });
+		await page.locator('a[href="/#sign-up"]').first().click();
+		await page.locator('#sign-up form[data-ready="true"]').waitFor();
+		const url = new URL(page.url());
+		must(
+			url.pathname === "/" && url.hash === "#sign-up",
+			`${from} with JS: sign-up link lands on /#sign-up`,
+		);
+	}
 	await page.close();
 	await worker.sql("UPDATE settings SET signup_open = 0");
 	expect(
 		true,
-		"the keyboard reaches the content and the sign-up, fields have labels, headings have an order, and a status is announced",
+		"the keyboard reaches the content and the sign-up, fields have labels, headings have an order, a status is announced, and town/item sign-up links land on #sign-up",
 	);
 }
 
@@ -651,7 +710,65 @@ async function searchAndMeasurement(
 		`${itemPath}: title, h1 and description carry CT`,
 	);
 
-	// 2. Home links every town page (data-driven).
+	// 2. Home lede, sign-up CTA, and plain sign-up links on town & item pages (PROD-2920).
+	const lede =
+		home.html
+			.match(/<p class="lede">([\s\S]*?)<\/p>/i)?.[1]
+			?.replace(/<[^>]+>/g, "")
+			.replace(/\s+/g, " ")
+			.trim() ?? "";
+	expect(
+		!lede.startsWith("What land-use boards") &&
+			!/Connecticut,\s+took up/.test(lede) &&
+			/\bTolland County\b/.test(lede) &&
+			/\bCT\b/.test(lede) &&
+			/planning/i.test(lede) &&
+			/zoning/i.test(lede) &&
+			/wetlands/i.test(lede) &&
+			/(?:words|quote)/i.test(lede) &&
+			/agenda|minutes/i.test(lede) &&
+			/engineers/i.test(lede) &&
+			/lawyers/i.test(lede) &&
+			/builders/i.test(lede) &&
+			/neighbors/i.test(lede),
+		"/: lede is a full sentence stating what the docket is and who it is for",
+	);
+	const signUpHeading =
+		home.html
+			.match(
+				/<section[^>]*class="sign-up"[^>]*>[\s\S]*?<h2[^>]*>([\s\S]*?)<\/h2>/i,
+			)?.[1]
+			?.replace(/<[^>]+>/g, "")
+			.replace(/\s+/g, " ")
+			.trim() ?? "";
+	expect(
+		home.ids.has("sign-up") &&
+			signUpHeading.length > 0 &&
+			signUpHeading !== "Sign up" &&
+			/alerts/i.test(signUpHeading),
+		`/: sign-up section has #sign-up anchor and clear CTA heading ("${signUpHeading}")`,
+	);
+	for (const key of [
+		"town",
+		"notCollected",
+		"item",
+		"oddItem",
+		"sourcedItem",
+	] as const) {
+		const path = paths[key] as string;
+		const doc = documents.get(path) as Document;
+		must(
+			doc.references.includes("/#sign-up") &&
+				!doc.html.includes('name="email"'),
+			`${path}: plain link to /#sign-up without a second form`,
+		);
+	}
+	expect(
+		true,
+		"town and item pages each carry a plain link to /#sign-up with no second form",
+	);
+
+	// 3. Home links every town page (data-driven).
 	const homeTownLinks = new Set(
 		home.references.filter((ref) => /^\/town\/[a-z0-9-]+$/.test(ref)),
 	);
@@ -846,12 +963,22 @@ try {
 		...Object.values(paths),
 		"/pricing",
 		"/no-such-page",
+		"/?page=999",
+		"/item/no-such-item",
+		"/town/no-such-town",
 	]);
 	await worker.sql("UPDATE settings SET signup_open = 1");
+	const openHome = await read(worker, "/");
+	expect(
+		openHome.main.includes("weekly") &&
+			openHome.main.includes("instant alerts") &&
+			openHome.main.includes("No email is sent now."),
+		"/: open sign-up form explains weekly digests, instant-alert interest, and that no email is sent now",
+	);
 	await inChromium(browser, worker, ["/"]);
 	await worker.sql("UPDATE settings SET signup_open = 0");
-	await withoutScript(browser, worker, bundle);
-	await keyboard(browser, worker);
+	await withoutScript(browser, worker, bundle, paths);
+	await keyboard(browser, worker, paths);
 	await withdrawnWhileKept(browser, worker, bundle);
 	await broken(worker, paths);
 	expect(worker.egress.length === 0, "the Worker sent no request anywhere");

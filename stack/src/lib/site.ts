@@ -23,6 +23,8 @@ export const OLD_FUNCTIONS = "/_serverFn";
 
 /** Where the browser that signed up keeps its token. */
 export const TOKEN_KEY = "civic-docket-signup";
+/** Anchor ID of the home page's sign-up section (src/components/sign-up.tsx). */
+export const SIGN_UP = "sign-up";
 
 export const LAST_UPDATED = "November 24, 2026";
 

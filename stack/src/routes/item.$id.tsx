@@ -9,7 +9,7 @@ import {
 	placeOf,
 	showDate,
 } from "@/lib/docket";
-import { pageHead, plainHead, SITE_NAME } from "@/lib/site";
+import { pageHead, plainHead, SIGN_UP, SITE_NAME } from "@/lib/site";
 import { getItem } from "@/server/functions";
 
 export const Route = createFileRoute("/item/$id")({
@@ -126,6 +126,10 @@ function ItemPage({ item }: { item: Item }) {
 					) : null}
 				</ul>
 			</section>
+			<p>
+				<a href={`/#${SIGN_UP}`}>Follow {item.town} land-use filings</a> when
+				weekly digests start.
+			</p>
 			<p className="note">
 				The matter and the outcome are our summaries; the document is the
 				record. <a href={reportLink(item)}>Report an error</a>.{" "}

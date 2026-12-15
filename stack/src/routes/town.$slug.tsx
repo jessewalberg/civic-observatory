@@ -2,7 +2,7 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { Boards } from "@/components/coverage";
 import { Items, LIST, Pages } from "@/components/items";
 import { dateInConnecticut, longDate, readPage, showDate } from "@/lib/docket";
-import { COUNTY, pageHead, SITE_NAME } from "@/lib/site";
+import { COUNTY, pageHead, SIGN_UP, SITE_NAME } from "@/lib/site";
 import type { QuietMeeting } from "@/server/docket";
 import { getTown } from "@/server/functions";
 
@@ -86,6 +86,10 @@ function TownRoute() {
 					{new URL(site).hostname}
 				</a>{" "}
 				({platform}).
+			</p>
+			<p>
+				<a href={`/#${SIGN_UP}`}>Follow {town.town} land-use alerts</a> when
+				weekly source-linked digests start.
 			</p>
 			{town.collected || list.total > 0 ? (
 				<section id={LIST}>

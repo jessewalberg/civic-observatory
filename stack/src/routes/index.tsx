@@ -10,7 +10,7 @@ import {
 	showDate,
 } from "@/lib/docket";
 import { PAGE_SIZE } from "@/lib/limits";
-import { COUNTY, pageHead, SITE_NAME } from "@/lib/site";
+import { pageHead, SITE_NAME } from "@/lib/site";
 import { getDocket } from "@/server/functions";
 
 export const Route = createFileRoute("/")({
@@ -53,9 +53,14 @@ function Home() {
 		<main>
 			<h1>Tolland County, CT planning, zoning & wetlands docket</h1>
 			<p className="lede">
-				What land-use boards in the {towns.length > 0 ? towns.length : ""} towns
-				of {COUNTY}, took up and decided, from their public agendas and minutes,
-				for builders, realtors, land-use lawyers, engineers and neighbors.
+				This docket collects every planning, zoning, appeals, and wetlands item
+				across{" "}
+				{towns.length > 0
+					? `the ${towns.length} towns of Tolland County, CT`
+					: "Tolland County, CT"}
+				, with the board's own words and a link to the official agenda or
+				minutes. It is built for land-use engineers, lawyers, builders, brokers,
+				and organized neighbors.
 			</p>
 			<SignUp open={signupOpen} towns={towns} />
 			{towns.length > 0 ? (
