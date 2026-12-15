@@ -1,6 +1,13 @@
 // The sign-up, the paid intent and the removal. The only part of the site that
 // runs in the browser.
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import {
+	type FormEvent,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { ROLES, type Town } from "@/lib/docket";
 import { TOKEN_KEY } from "@/lib/site";
 import { sendIntent, sendRemoval, submitSignup } from "@/server/functions";
@@ -8,6 +15,9 @@ import { sendIntent, sendRemoval, submitSignup } from "@/server/functions";
 /** What the button says, word for word. */
 const INTENT = "Tell me when paid instant alerts launch, $29 a month";
 const TRY_AGAIN = "That did not go through. Please try again in a minute.";
+
+// Panel changes are announced by focus. Other messages use the live output.
+type Feedback = string | { action: "signup" | "removal"; message: string };
 
 // One entry per submission. Even a shared array could lose a write if two
 // tabs finished signing up together. Earlier versions used TOKEN_KEY alone.
@@ -68,15 +78,38 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 		const next = readSaved();
 		setSaved((current) => (current === saved ? next : current));
 	};
-	const [said, setSaid] = useState("");
+	const [said, setSaid] = useState<Feedback>("");
+	const resultId = useId();
+	const section = useRef<HTMLElement>(null);
+	const heading = useRef<HTMLHeadingElement>(null);
 	const line = useRef<HTMLOutputElement>(null);
-	// The form that comes back after a removal is longer than a phone's screen.
-	useEffect(() => {
-		if (said) line.current?.scrollIntoView({ block: "nearest" });
+	// Only a local action should move focus, never hydration or another tab.
+	useLayoutEffect(() => {
+		if (typeof said === "string") {
+			if (said) line.current?.scrollIntoView({ block: "nearest" });
+			return;
+		}
+		heading.current?.focus({ preventScroll: true });
+		section.current?.scrollIntoView({ block: "start" });
 	}, [said]);
 	return (
-		<section className="sign-up">
-			<h2>{saved ? "This browser signed up" : "Sign up"}</h2>
+		<section className="sign-up" ref={section}>
+			<h2
+				ref={heading}
+				tabIndex={-1}
+				aria-describedby={
+					typeof said !== "string" && said.action === "removal"
+						? resultId
+						: undefined
+				}
+			>
+				{saved ? "This browser signed up" : "Sign up"}
+			</h2>
+			{typeof said !== "string" && (
+				<output className="said" id={resultId} aria-live="off">
+					{said.message}
+				</output>
+			)}
 			{saved ? (
 				<SignedUp
 					key={saved.key}
@@ -94,9 +127,11 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 			) : (
 				<p>Sign-up is not open yet. The docket is free to read.</p>
 			)}
-			<output className="said" ref={line}>
-				{said}
-			</output>
+			{typeof said === "string" && (
+				<output className="said" ref={line}>
+					{said}
+				</output>
+			)}
 		</section>
 	);
 }
@@ -110,7 +145,7 @@ function SignUpForm({
 	towns: Town[];
 	ready: boolean;
 	keep: (token: string) => void;
-	say: (words: string) => void;
+	say: (words: Feedback) => void;
 }) {
 	const [busy, setBusy] = useState(false);
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -135,7 +170,7 @@ function SignUpForm({
 				},
 			});
 			if (answer.status === "ok") {
-				say("Signed up.");
+				say({ action: "signup", message: "Signed up." });
 				keep(answer.token);
 			} else if (answer.status === "limited")
 				say(
@@ -249,7 +284,7 @@ function SignedUp({
 }: {
 	forget: () => void;
 	token: string;
-	say: (words: string) => void;
+	say: (words: Feedback) => void;
 }) {
 	const [busy, setBusy] = useState(false);
 	const run = async (call: () => Promise<void>) => {
@@ -270,7 +305,10 @@ function SignedUp({
 				say("Noted. We will tell you. This is not an order.");
 			else if (status === "unknown") {
 				forget();
-				say("The sign-up this browser made is no longer stored.");
+				say({
+					action: "removal",
+					message: "The sign-up this browser made is no longer stored.",
+				});
 			} else say(TRY_AGAIN);
 		});
 	const remove = () =>
@@ -278,9 +316,11 @@ function SignedUp({
 			const { status } = await sendRemoval({ data: { token } });
 			if (status !== "done") return say(TRY_AGAIN);
 			forget();
-			say(
-				"Done. This sign-up is deleted. If another remains in this browser, you can remove it here too.",
-			);
+			say({
+				action: "removal",
+				message:
+					"Done. This sign-up is deleted. If another remains in this browser, you can remove it here too.",
+			});
 		});
 	return (
 		<>
