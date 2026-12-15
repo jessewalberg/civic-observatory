@@ -30,8 +30,8 @@ jobs:
         run: node scripts/local-env.mjs
       - name: Build and typecheck
         run: bun run build
-      - name: Lint
-        run: bun run lint
+      - name: Lint and deterministic verification gates
+        run: bun run lint && bun run verify:gates
       - name: Real local Worker, D1, and R2 workflow
         run: bun run smoke:local
       - name: Offline export migration into local D1 and R2

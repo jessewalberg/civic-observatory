@@ -16,7 +16,17 @@
     "smoke:local": "node scripts/local-e2e.mjs",
     "smoke:migration": "node scripts/migration-smoke.mjs",
     "import:export": "bun scripts/import-export.ts",
-    "infra:staging": "ALCHEMY_STAGE=staging alchemy deploy --stage staging"
+    "infra:staging": "ALCHEMY_STAGE=staging alchemy deploy --stage staging",
+    "lint:anti-slop": "bun scripts/run-anti-slop.mjs",
+    "check:suppressions": "bun scripts/check-lint-suppressions.mjs",
+    "check:agent-docs": "bun scripts/check-agent-docs.mjs",
+    "check:e2e-workflows": "bun scripts/check-e2e-workflows.mjs",
+    "verify:persistence": "bun scripts/verify-persistence-coverage.mjs",
+    "check:authz-swarm": "bun scripts/check-authz-swarm.mjs",
+    "e2e:measured": "bun scripts/run-e2e-measured.mjs",
+    "test:scripts": "bun test --coverage scripts/primitives.spec.mjs",
+    "verify:gates": "bun run lint:anti-slop && bun run check:suppressions && bun run check:agent-docs && bun run check:e2e-workflows && bun run verify:persistence && bun run check:authz-swarm && bun run test:scripts && bun run check",
+    "prepare": "git config core.hooksPath .githooks"
   },
   "dependencies": {
     "@cloudflare/vite-plugin": "1.67.0",
