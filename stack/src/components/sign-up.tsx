@@ -41,6 +41,8 @@ function readSaved(): Saved | null {
 export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 	// Undefined until hydration. A tab keeps its own token until it is removed.
 	const [saved, setSaved] = useState<Saved | null>();
+	const savedRef = useRef<Saved | null | undefined>(saved);
+	savedRef.current = saved;
 	useEffect(() => {
 		const changed = (event: StorageEvent) => {
 			if (
@@ -48,15 +50,18 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 				(event.key !== null && !isOurs(event.key))
 			)
 				return;
+			const current = savedRef.current;
+			if (current && event.key !== null && event.key !== current.key) return;
 			const next = readSaved();
-			setSaved((current) =>
-				current && event.key !== null && event.key !== current.key
-					? current
-					: next,
-			);
+			savedRef.current = next;
+			setSaved(next);
+			if (next?.key !== current?.key || next?.token !== current?.token)
+				setSaid("");
 		};
 		window.addEventListener("storage", changed);
-		setSaved(readSaved());
+		const initial = readSaved();
+		savedRef.current = initial;
+		setSaved(initial);
 		return () => window.removeEventListener("storage", changed);
 	}, []);
 	const keep = (token: string) => {
@@ -66,7 +71,9 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 		} catch {
 			// Kept for this page only.
 		}
-		setSaved({ key, token });
+		const entry = { key, token };
+		savedRef.current = entry;
+		setSaved(entry);
 	};
 	const forget = () => {
 		if (!saved) return;
@@ -76,6 +83,7 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 			// Storage was refused.
 		}
 		const next = readSaved();
+		if (savedRef.current === saved) savedRef.current = next;
 		setSaved((current) => (current === saved ? next : current));
 	};
 	const [said, setSaid] = useState<Feedback>("");

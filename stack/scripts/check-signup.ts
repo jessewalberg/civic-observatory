@@ -708,7 +708,104 @@ async function twoTabs() {
 		await remove(second).click();
 		await second.getByText("Done.").waitFor();
 		await first.locator('form[data-ready="true"]').waitFor();
-		expect((await counts()).signups === 0, "both tabs' rows are gone");
+		const firstStatus = (
+			await first.locator(".sign-up output.said").allInnerTexts()
+		)
+			.join(" ")
+			.trim();
+		expect(
+			(await counts()).signups === 0 && firstStatus === "",
+			`both tabs' rows are gone and the other tab cleared its old status (got "${firstStatus}")`,
+		);
+		await context.close();
+		await clear();
+	}
+
+	// Cross-tab status sync (PROD-2986): when another tab removes or adds the
+	// token this tab shows, this tab clears its stale status without stealing focus.
+	{
+		const context = await (browser as Browser).newContext();
+		const a = await context.newPage();
+		const b = await context.newPage();
+		const remove = (page: Page) =>
+			page.getByRole("button", { name: "Remove my address" });
+		const statusText = async (page: Page) =>
+			(await page.locator(".sign-up output.said").allInnerTexts())
+				.join(" ")
+				.trim();
+
+		// 1. A signs up ("Signed up."), focuses a masthead link; B removes A's token.
+		await Promise.all([a.goto(app().base()), b.goto(app().base())]);
+		await fill(a, "stale-one@example.com");
+		await a.locator(".sign-up button[type=submit]").click();
+		await a.getByText("Signed up.", { exact: true }).waitFor();
+		await b.getByRole("button", { name: "Remove my address" }).waitFor();
+		await a.locator('.masthead a[href="/method"]').focus();
+		await remove(b).click();
+		await b.getByText("Done.").waitFor();
+		await a.locator('form[data-ready="true"]').waitFor();
+		const aStatusAfterBRemoves = await statusText(a);
+		const aKeptFocus = await a
+			.locator('.masthead a[href="/method"]')
+			.evaluate((el) => el === document.activeElement);
+		const aDescribedBy = await a
+			.locator(".sign-up h2")
+			.getAttribute("aria-describedby");
+		expect(
+			aStatusAfterBRemoves === "" && aDescribedBy === null && aKeptFocus,
+			`removing from another tab clears stale status without stealing focus (status="${aStatusAfterBRemoves}", describedby=${String(aDescribedBy)}, keptFocus=${aKeptFocus})`,
+		);
+
+		// 2. While B still shows its removal message ("Done."), A signs up again.
+		await fill(a, "stale-again@example.com");
+		await a.locator(".sign-up button[type=submit]").click();
+		await a.getByText("Signed up.", { exact: true }).waitFor();
+		await remove(b).waitFor();
+		const bStatusAfterASignsUp = await statusText(b);
+		expect(
+			bStatusAfterASignsUp === "",
+			`signing up in another tab clears a prior removal message (status="${bStatusAfterASignsUp}")`,
+		);
+		await remove(a).click();
+		await a.locator('form[data-ready="true"]').waitFor();
+		await b.locator('form[data-ready="true"]').waitFor();
+		await clear();
+
+		// 3. Two simultaneous sign-ups: A removes its own (B keeps its own and
+		//    "Signed up."), then A removes B's token (B reverts to form with no
+		//    stale "Signed up.").
+		await Promise.all([
+			fill(a, "stale-a@example.com"),
+			fill(b, "stale-b@example.com"),
+		]);
+		const pending = b.waitForRequest((r) => r.method() === "POST");
+		await b.route(
+			"**/_fn/**",
+			async (route) => {
+				await a.getByText("Signed up.", { exact: true }).waitFor();
+				await route.continue();
+			},
+			{ times: 1 },
+		);
+		await b.locator(".sign-up button[type=submit]").click();
+		await pending;
+		await a.locator(".sign-up button[type=submit]").click();
+		await b.getByText("Signed up.", { exact: true }).waitFor();
+		await remove(a).click();
+		await a.getByText("Done.").waitFor();
+		const bWhileStillSignedUp = await statusText(b);
+		must(
+			(await remove(b).isVisible()) && bWhileStillSignedUp === "Signed up.",
+			`removing A's token leaves B's own sign-up and status intact (status="${bWhileStillSignedUp}")`,
+		);
+		await remove(a).click();
+		await a.locator('form[data-ready="true"]').waitFor();
+		await b.locator('form[data-ready="true"]').waitFor();
+		const bAfterBothRemoved = await statusText(b);
+		expect(
+			bAfterBothRemoved === "" && (await counts()).signups === 0,
+			`removing the remaining token from another tab clears stale "Signed up." in the other tab (status="${bAfterBothRemoved}")`,
+		);
 		await context.close();
 		await clear();
 	}
