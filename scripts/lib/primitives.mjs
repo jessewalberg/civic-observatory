@@ -30,6 +30,14 @@ const SOURCE_EXT = /\.[cm]?[jt]sx?$/;
 const MAX_AGENT_DOC_LINES = 100;
 const SCRIPT_REF = /`bun run(?: --cwd [a-zA-Z0-9._/-]+)? ([a-zA-Z0-9:_-]+)`/g;
 const WORKFLOW_DIR_RE = /^([A-Z]+-[0-9]{2,4})-[a-z0-9-]+$/;
+const SCANNER_SELF_REL_PATHS = new Set([
+	"scripts/lib/primitives.mjs",
+	"scripts/primitives.spec.mjs",
+	"scripts/check-lint-suppressions.mjs",
+	"stack/scripts/lib/primitives.mjs",
+	"stack/scripts/primitives.spec.mjs",
+	"stack/scripts/check-lint-suppressions.mjs",
+]);
 
 export function classifyVerifyMode(changedPaths) {
 	if (changedPaths.length === 0) return "full";
@@ -56,7 +64,7 @@ export function changedFilesSinceBase(
 	const base = mb.stdout.trim();
 	const diff = spawnSync(
 		"git",
-		["-C", cwd, "diff", "--name-only", `${base}..${headRef}`],
+		["-C", cwd, "diff", "--no-renames", "--name-only", `${base}..${headRef}`],
 		{
 			encoding: "utf8",
 			env: gitEnv,
@@ -69,10 +77,11 @@ export function changedFilesSinceBase(
 }
 
 export function scanSourceForSuppressions(relFile, content) {
+	const norm = relFile.replace(/\\/g, "/");
 	if (
-		relFile.endsWith("primitives.mjs") ||
-		relFile.endsWith("primitives.spec.mjs") ||
-		relFile.endsWith("check-lint-suppressions.mjs")
+		SCANNER_SELF_REL_PATHS.has(norm) ||
+		norm.endsWith(".gen.ts") ||
+		norm.startsWith("convex/_generated/")
 	) {
 		return [];
 	}
