@@ -325,6 +325,25 @@ try {
 			"Only production may send",
 		],
 		[
+			"APP_ENV=preview and ALCHEMY_STAGE=production with --send",
+			["--send"],
+			{
+				INDEXNOW_SITE: SITE,
+				INDEXNOW_API: API,
+				APP_ENV: "preview",
+				ALCHEMY_STAGE: "production",
+			},
+			null,
+			"The stage settings disagree",
+		],
+		[
+			"--stage production and APP_ENV=preview with --send",
+			["--send", "--stage", "production"],
+			{ INDEXNOW_SITE: SITE, INDEXNOW_API: API, APP_ENV: "preview" },
+			null,
+			"The stage settings disagree",
+		],
+		[
 			"combining --send and --dry-run",
 			["--send", "--dry-run"],
 			{ INDEXNOW_SITE: SITE, INDEXNOW_API: API },

@@ -77,11 +77,16 @@ for (let i = 0; i < argv.length; i += 1) {
 }
 if (send && dryRun) fail(`Cannot combine --send and --dry-run. ${USE}`);
 
-const stage =
-	stageFlag ??
-	process.env.ALCHEMY_STAGE?.trim() ??
-	process.env.APP_ENV?.trim() ??
-	"production";
+// Every stage setting that is given must name the same stage: one that says
+// production never outvotes another that says otherwise.
+const stages = [
+	stageFlag,
+	process.env.ALCHEMY_STAGE?.trim(),
+	process.env.APP_ENV?.trim(),
+].filter((value): value is string => value !== undefined);
+if (new Set(stages).size > 1)
+	fail(`The stage settings disagree (${stages.join(", ")}); nothing is sent.`);
+const stage = stages[0] ?? "production";
 if (send && stage !== "production")
 	fail(`Only production may send to IndexNow (stage is ${stage}).`);
 if (send && api === REAL_API && site !== ORIGIN)
