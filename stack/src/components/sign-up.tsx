@@ -1,12 +1,6 @@
 // The sign-up, the paid intent and the removal. The only part of the site that
 // runs in the browser.
-import {
-	type FormEvent,
-	useEffect,
-	useRef,
-	useState,
-	useSyncExternalStore,
-} from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ROLES, type Town } from "@/lib/docket";
 import { TOKEN_KEY } from "@/lib/site";
 import { sendIntent, sendRemoval, submitSignup } from "@/server/functions";
@@ -15,45 +9,65 @@ import { sendIntent, sendRemoval, submitSignup } from "@/server/functions";
 const INTENT = "Tell me when paid instant alerts launch, $29 a month";
 const TRY_AGAIN = "That did not go through. Please try again in a minute.";
 
-// The token, as an external store: the server has none, so the server's page and
-// the browser's first one agree. Storage can be refused; the token then lives
-// as long as the page.
-const listeners = new Set<() => void>();
-let held: string | null | undefined;
-function readToken(): string | null {
-	if (held === undefined)
-		try {
-			held = window.localStorage.getItem(TOKEN_KEY);
-		} catch {
-			held = null;
-		}
-	return held ?? null;
-}
-function keepToken(token: string | null) {
-	held = token;
+// One entry per submission. Even a shared array could lose a write if two
+// tabs finished signing up together. Earlier versions used TOKEN_KEY alone.
+const prefix = `${TOKEN_KEY}:`;
+type Saved = { key: string; token: string };
+const isOurs = (key: string) => key === TOKEN_KEY || key.startsWith(prefix);
+
+function readSaved(): Saved | null {
 	try {
-		if (token) window.localStorage.setItem(TOKEN_KEY, token);
-		else window.localStorage.removeItem(TOKEN_KEY);
+		for (const key of Object.keys(localStorage)) {
+			if (!isOurs(key)) continue;
+			const token = localStorage.getItem(key);
+			if (token && /^[0-9a-f]{64}$/.test(token)) return { key, token };
+		}
 	} catch {
-		// Kept for this page only.
+		// Storage can be refused.
 	}
-	for (const listener of listeners) listener();
+	return null;
 }
-function subscribe(listener: () => void) {
-	listeners.add(listener);
-	return () => {
-		listeners.delete(listener);
-	};
-}
-const never = () => () => {};
 
 export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
-	const token = useSyncExternalStore(subscribe, readToken, () => null);
-	const ready = useSyncExternalStore(
-		never,
-		() => true,
-		() => false,
-	);
+	// Undefined until hydration. A tab keeps its own token until it is removed.
+	const [saved, setSaved] = useState<Saved | null>();
+	useEffect(() => {
+		const changed = (event: StorageEvent) => {
+			if (
+				event.storageArea !== localStorage ||
+				(event.key !== null && !isOurs(event.key))
+			)
+				return;
+			const next = readSaved();
+			setSaved((current) =>
+				current && event.key !== null && event.key !== current.key
+					? current
+					: next,
+			);
+		};
+		window.addEventListener("storage", changed);
+		setSaved(readSaved());
+		return () => window.removeEventListener("storage", changed);
+	}, []);
+	const keep = (token: string) => {
+		const key = prefix + crypto.randomUUID();
+		try {
+			localStorage.setItem(key, token);
+		} catch {
+			// Kept for this page only.
+		}
+		setSaved({ key, token });
+	};
+	const forget = () => {
+		if (!saved) return;
+		try {
+			localStorage.removeItem(saved.key);
+		} catch {
+			// Storage was refused.
+		}
+		const next = readSaved();
+		setSaved((current) => (current === saved ? next : current));
+	};
 	const [said, setSaid] = useState("");
 	const line = useRef<HTMLOutputElement>(null);
 	// The form that comes back after a removal is longer than a phone's screen.
@@ -62,11 +76,21 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 	}, [said]);
 	return (
 		<section className="sign-up">
-			<h2>{token ? "This browser signed up" : "Sign up"}</h2>
-			{token ? (
-				<SignedUp token={token} say={setSaid} />
+			<h2>{saved ? "This browser signed up" : "Sign up"}</h2>
+			{saved ? (
+				<SignedUp
+					key={saved.key}
+					token={saved.token}
+					forget={forget}
+					say={setSaid}
+				/>
 			) : open ? (
-				<SignUpForm towns={towns} ready={ready} say={setSaid} />
+				<SignUpForm
+					towns={towns}
+					ready={saved !== undefined}
+					keep={keep}
+					say={setSaid}
+				/>
 			) : (
 				<p>Sign-up is not open yet. The docket is free to read.</p>
 			)}
@@ -79,11 +103,13 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 
 function SignUpForm({
 	towns,
+	keep,
 	ready,
 	say,
 }: {
 	towns: Town[];
 	ready: boolean;
+	keep: (token: string) => void;
 	say: (words: string) => void;
 }) {
 	const [busy, setBusy] = useState(false);
@@ -110,7 +136,7 @@ function SignUpForm({
 			});
 			if (answer.status === "ok") {
 				say("Signed up.");
-				keepToken(answer.token);
+				keep(answer.token);
 			} else if (answer.status === "limited")
 				say(
 					`Too many sign-ups for now. Please try again in ${Math.ceil(answer.retryAfter / 60)} minutes.`,
@@ -217,9 +243,11 @@ function SignUpForm({
 }
 
 function SignedUp({
+	forget,
 	token,
 	say,
 }: {
+	forget: () => void;
 	token: string;
 	say: (words: string) => void;
 }) {
@@ -241,7 +269,7 @@ function SignedUp({
 			if (status === "recorded")
 				say("Noted. We will tell you. This is not an order.");
 			else if (status === "unknown") {
-				keepToken(null);
+				forget();
 				say("The sign-up this browser made is no longer stored.");
 			} else say(TRY_AGAIN);
 		});
@@ -249,9 +277,9 @@ function SignedUp({
 		run(async () => {
 			const { status } = await sendRemoval({ data: { token } });
 			if (status !== "done") return say(TRY_AGAIN);
-			keepToken(null);
+			forget();
 			say(
-				"Done. The sign-up made in this browser is deleted, and nothing else. One made in another browser is removed there.",
+				"Done. This sign-up is deleted. If another remains in this browser, you can remove it here too.",
 			);
 		});
 	return (

@@ -170,7 +170,10 @@ async function inTheBrowser(towns: string[]) {
 		"the sign-up stores the email, the role and the towns",
 	);
 	const token = await page.evaluate(
-		(key) => localStorage.getItem(key),
+		(key) =>
+			localStorage.getItem(
+				Object.keys(localStorage).find((k) => k.startsWith(`${key}:`)) ?? key,
+			),
 		TOKEN_KEY,
 	);
 	const [stored] = await app().sql("SELECT token_hash FROM signups");
@@ -220,8 +223,13 @@ async function inTheBrowser(towns: string[]) {
 					sha256(token ?? ""),
 				)
 			).length === 0 &&
-			(await page.evaluate((key) => localStorage.getItem(key), TOKEN_KEY)) ===
-				null,
+			(await page.evaluate(
+				(key) =>
+					Object.keys(localStorage).some(
+						(k) => k === key || k.startsWith(`${key}:`),
+					),
+				TOKEN_KEY,
+			)) === false,
 		"Remove my address deletes the sign-up this browser made, its intent and the browser's token, and nothing else",
 	);
 	await clear();
@@ -649,6 +657,86 @@ async function membership() {
 	await clear();
 }
 
+// Both requests are in flight before either tab can see the other's token.
+async function twoTabs() {
+	for (const reverse of [false, true]) {
+		const context = await (browser as Browser).newContext();
+		const a = await context.newPage();
+		const b = await context.newPage();
+		const emails = ["tab-a@example.com", "tab-b@example.com"] as const;
+		await Promise.all([a.goto(app().base()), b.goto(app().base())]);
+		await Promise.all([fill(a, emails[0]), fill(b, emails[1])]);
+		const submit = (page: Page) =>
+			page.locator(".sign-up button[type=submit]").click();
+		const remove = (page: Page) =>
+			page.getByRole("button", { name: "Remove my address" });
+		// Hold B's request until A has saved its token, so the write order is known.
+		const pending = b.waitForRequest((r) => r.method() === "POST");
+		await b.route(
+			"**/_fn/**",
+			async (route) => {
+				await a.getByText("Signed up.", { exact: true }).waitFor();
+				await route.continue();
+			},
+			{ times: 1 },
+		);
+		await submit(b);
+		await pending;
+		await submit(a);
+		await b.getByText("Signed up.", { exact: true }).waitFor();
+		must((await counts()).signups === 2, "two open tabs each submitted");
+		const [first, second] = reverse ? [b, a] : [a, b];
+		await remove(first).click();
+		await first.getByText("Done.").waitFor();
+		await second.reload();
+		// Wait for hydration, including the failure case where the form returns.
+		await remove(second)
+			.or(second.locator('form[data-ready="true"]'))
+			.waitFor();
+		const rows = await app().sql("SELECT email FROM signups");
+		expect(
+			rows.length === 1 &&
+				rows[0]?.email === emails[reverse ? 0 : 1] &&
+				(await remove(second).isVisible()),
+			`removing tab ${reverse ? "B" : "A"} leaves the other sign-up removable after reload`,
+		);
+		await remove(second).click();
+		await second.getByText("Done.").waitFor();
+		await first.locator('form[data-ready="true"]').waitFor();
+		expect((await counts()).signups === 0, "both tabs' rows are gone");
+		await context.close();
+		await clear();
+	}
+}
+
+async function emailDomains() {
+	for (const domain of [
+		"example..com",
+		"-example.com",
+		"example-.com",
+		"example.c-",
+		"example._com",
+		`${"x".repeat(64)}.com`,
+	]) {
+		const answer = await signUp(`a@${domain}`, "192.0.2.40");
+		const now = await counts();
+		expect(
+			answer.status === 400 &&
+				answer.headers.get("cache-control") === "no-store" &&
+				now.signups === 0 &&
+				now.attempts === 0,
+			`bad domain ${domain} returns 400 without a row or attempt (got ${answer.status})`,
+		);
+	}
+	const control = await signUp(`a+tag@${"x".repeat(63)}.a-b.com`, "192.0.2.40");
+	const now = await counts();
+	expect(
+		control.status === 200 && now.signups === 1 && now.attempts === 1,
+		"a 63-character label and an internal hyphen are valid",
+	);
+	await clear();
+}
+
 async function hostile() {
 	const bad: [string, (body: string) => string][] = [];
 	for (const email of [
@@ -1051,6 +1139,8 @@ try {
 	await closed();
 	await open(1);
 	await inTheBrowser(bundle.towns);
+	await emailDomains();
+	await twoTabs();
 	await limits();
 	await own();
 	await membership();

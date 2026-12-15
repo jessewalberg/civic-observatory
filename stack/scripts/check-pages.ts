@@ -191,6 +191,50 @@ async function heads(worker: BuiltWorker, paths: Record<string, string>) {
 	return documents;
 }
 
+async function pagination(
+	worker: BuiltWorker,
+	bundle: BundleFile,
+	townPath: string,
+) {
+	for (const path of ["/", townPath]) {
+		const total =
+			path === "/"
+				? bundle.items.length
+				: bundle.items.filter((item) => `/town/${slug(item.town)}` === path)
+						.length;
+		const last = Math.ceil(total / 25);
+		const end = await read(worker, `${path}?page=${last}`);
+		expect(
+			end.status === 200 && end.entries.length === total - (last - 1) * 25,
+			`${path} ends on page ${last} with the remaining items`,
+		);
+		for (const value of [
+			last + 1,
+			10000,
+			10001,
+			"9".repeat(40),
+			1,
+			0,
+			-1,
+			"",
+			"02",
+			"2.0",
+			"2e0",
+			"two",
+			"2&page=3",
+			"%222%22",
+			"null",
+		]) {
+			const page = await read(worker, `${path}?page=${value}`);
+			must(
+				page.status === 404 && !page.entries.length,
+				`${path}?page=${value} must return 404, got ${page.status}`,
+			);
+		}
+		expect(true, `${path} rejects malformed and out-of-range pages`);
+	}
+}
+
 async function otherAnswers(worker: BuiltWorker) {
 	const head = commit();
 	for (const path of RETIRED) {
@@ -630,6 +674,7 @@ try {
 	await loadInto(worker, bundle);
 	const paths = kinds(bundle);
 	const documents = await heads(worker, paths);
+	await pagination(worker, bundle, paths.town as string);
 	await otherAnswers(worker);
 	await references(worker, documents);
 	browser = await launch();

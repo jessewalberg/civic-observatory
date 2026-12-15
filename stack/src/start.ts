@@ -4,6 +4,7 @@ import {
 	createMiddleware,
 	createStart,
 } from "@tanstack/react-start";
+import { readPage } from "@/lib/docket";
 import { MAX_CALL_BYTES } from "@/lib/limits";
 import { pageKind } from "@/lib/page-kind";
 import { OLD_FUNCTIONS } from "@/lib/site";
@@ -60,6 +61,20 @@ const noOldFunctions = createMiddleware({ type: "request" }).server(
 				})
 			: next(),
 );
+// Check the original query before the router can turn e.g. 2e0 into 2.
+const listPages = createMiddleware({ type: "request" }).server(
+	async ({ request, pathname, next }) => {
+		if (pathname === "/" || pathname.toLowerCase().startsWith("/town/")) {
+			const pages = new URL(request.url).searchParams.getAll("page");
+			if (
+				pages.length > 1 ||
+				(pages.length === 1 && readPage(pages[0]) === undefined)
+			)
+				return new Response("Not found", { status: 404 });
+		}
+		return next();
+	},
+);
 // A custom start instance replaces TanStack Start's default request middleware,
 // including its CSRF check for server functions, so it is listed here.
 const csrf = createCsrfMiddleware({
@@ -104,6 +119,7 @@ export const startInstance = createStart(() => ({
 		releaseHeader,
 		robots,
 		noOldFunctions,
+		listPages,
 		csrf,
 		boundedCalls,
 		pageCounts,
