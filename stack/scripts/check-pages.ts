@@ -730,7 +730,8 @@ async function searchAndMeasurement(
 			/engineers/i.test(lede) &&
 			/lawyers/i.test(lede) &&
 			/builders/i.test(lede) &&
-			/neighbors/i.test(lede),
+			/neighbors/i.test(lede) &&
+			!/\bevery\b/i.test(lede),
 		"/: lede is a full sentence stating what the docket is and who it is for",
 	);
 	const signUpHeading =
@@ -970,10 +971,11 @@ try {
 	await worker.sql("UPDATE settings SET signup_open = 1");
 	const openHome = await read(worker, "/");
 	expect(
-		openHome.main.includes("weekly") &&
+		openHome.main.includes("when email alerts start") &&
+			!openHome.main.includes("weekly") &&
 			openHome.main.includes("instant alerts") &&
 			openHome.main.includes("No email is sent now."),
-		"/: open sign-up form explains weekly digests, instant-alert interest, and that no email is sent now",
+		"/: open sign-up form says email starts with alerts (no promised cadence), instant-alert interest, and that no email is sent now",
 	);
 	await inChromium(browser, worker, ["/"]);
 	await worker.sql("UPDATE settings SET signup_open = 0");

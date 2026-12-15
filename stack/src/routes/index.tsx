@@ -53,14 +53,11 @@ function Home() {
 		<main>
 			<h1>Tolland County, CT planning, zoning & wetlands docket</h1>
 			<p className="lede">
-				This docket collects every planning, zoning, appeals, and wetlands item
-				across{" "}
-				{towns.length > 0
-					? `the ${towns.length} towns of Tolland County, CT`
-					: "Tolland County, CT"}
-				, with the board's own words and a link to the official agenda or
-				minutes. It is built for land-use engineers, lawyers, builders, brokers,
-				and organized neighbors.
+				This docket collects the planning, zoning, appeals, and wetlands items
+				on the public agendas and minutes of the towns of Tolland County, CT,
+				with the board's own words and a link to the source document. It is
+				built for land-use engineers, lawyers, builders, brokers, and organized
+				neighbors.
 			</p>
 			<SignUp open={signupOpen} towns={towns} />
 			{towns.length > 0 ? (

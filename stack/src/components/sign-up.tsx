@@ -144,9 +144,9 @@ function SignUpForm({
 	return (
 		<form method="post" onSubmit={submit} data-ready={ready}>
 			<p>
-				Pick the towns you follow. We will email you when weekly source-linked
-				digests start, and you can flag interest in instant alerts once you sign
-				up. No email is sent now.
+				Pick the towns you follow. We will email you when email alerts start,
+				and you can flag interest in instant alerts once you sign up. No email
+				is sent now.
 			</p>
 			<div className="fields">
 				<label>
