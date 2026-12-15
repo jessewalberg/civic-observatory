@@ -14,17 +14,16 @@ export interface SignupInput {
 	company: string;
 }
 
-// One address, of characters a mailbox really has, and no control character.
+// WHATWG valid email address, with at least two domain labels.
 const EMAIL =
-	/^[^\s@<>(),;:"\\[\]\p{C}]+@[^\s@<>(),;:"\\[\]\p{C}]+\.[^\s@<>(),;:"\\[\]\p{C}]+$/u;
+	/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
 /** What a page sends, checked; anything else is refused before any read. */
 export function readSignup(
 	data: unknown,
 ): SignupInput | "email" | "role" | "towns" {
 	const raw = (data ?? {}) as Record<string, unknown>;
-	const email =
-		typeof raw.email === "string" ? raw.email.trim().toLowerCase() : "";
+	const email = typeof raw.email === "string" ? raw.email.trim() : "";
 	if (email.length > 254 || !EMAIL.test(email)) return "email";
 	if (typeof raw.role !== "string" || !Object.hasOwn(ROLES, raw.role))
 		return "role";
@@ -36,7 +35,7 @@ export function readSignup(
 	)
 		return "towns";
 	return {
-		email,
+		email: email.toLowerCase(),
 		role: raw.role as Role,
 		towns: [...new Set(raw.towns as string[])].sort(),
 		company: typeof raw.company === "string" ? raw.company.trim() : "",

@@ -27,7 +27,7 @@ repository root is not used by it and is not changed by it.
 
 | Path | What it is |
 | --- | --- |
-| `/` | The sign-up, then the items, newest meeting first, 25 a page. `?town=`, `?board=`, `?kind=` and `?upcoming=1` filter the whole dataset before it is paged; `?page=` pages it. A filtered list is `noindex, follow`. A page past the last one is a 404. |
+| `/` | The sign-up, then the items, newest meeting first, 25 a page. `?town=`, `?board=`, `?kind=` and `?upcoming=1` filter the whole dataset before it is paged; `?page=` pages it. A filtered list is `noindex, follow`. On both lists, omit `page` for page one. A repeated value, anything other than a decimal integer from 2 to 10000 without leading zeros, or a page past the last one is a 404. |
 | `/item/<id>` | One item. An item a later release dropped answers 410 and says when it was withdrawn; its content is deleted, and only its town, board and meeting date stay. |
 | `/town/<slug>` | One town: what is and is not collected of each board, its items, and, on the first of its pages only, the meetings with nothing on the docket, which no later page reads or sends. A town that is not collected says so and why. |
 | `/method` | What is included, the scope rule, how quotes are checked, what is missing, corrections. |
@@ -89,12 +89,12 @@ withdraws what a later one drops.
 | What | How |
 | --- | --- |
 | Open or closed | `settings.signup_open`, one row. Closed as released. Opening it is an operator's statement, not a deploy: `bun run signup open`, with `--stage` for a stage's. |
-| A sign-up | Every submission is its own row: email (lowercased), towns, role, the hash of its own token, and its own paid intent. The same email may be there several times. No row, token or intent of one submission is ever attached to another's, so no answer, alone or after any other, says whether an address was there before. |
+| A sign-up | Every submission is its own row: email ([HTML syntax](https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address) with a dotted domain, lowercased), towns, role, the hash of its own token, and its own paid intent. The same email may be there several times. No row, token or intent of one submission is ever attached to another's, so no answer, alone or after any other, says whether an address was there before. |
 | Limits | 5 submissions an hour for one client and 60 an hour in all, both rolling. One conditional `INSERT … SELECT … WHERE` takes the place and counts, so concurrent submissions cannot pass it; the sign-up's other statements run only if it took a place, in the same batch. Past a limit: 429 with `Retry-After`, and nothing stored. |
 | The client | `HMAC-SHA-256(SIGNUP_CLIENT_KEY, "docket-signup-client:v1:" + address)`, where an IPv6 address counts as its /64. The address is never stored or logged. The hash is deleted with the next page request after its hour. Without the secret, sign-up answers as closed, and the page and `/api/health` say that it is; locally a random key is made for each run. |
-| Tokens | 256 random bits, kept in the browser; D1 holds the SHA-256. A token reaches the submission it came from and no other. |
+| Tokens | 256 random bits per submission, each in its own [storage entry](https://html.spec.whatwg.org/multipage/webstorage.html#the-localstorage-attribute) so concurrent tabs cannot overwrite one another. D1 holds the SHA-256. A token reaches the submission it came from and no other. |
 | Paid intent | "Tell me when paid instant alerts launch, $29 a month" marks the token's own submission, once. |
-| Remove my address | Deletes the submission this browser's token made, with its intent, and nothing else. |
+| Remove my address | Deletes one submission and its intent. If this browser holds another token, the button stays available for that sign-up. |
 
 No email is sent, and the page says so. `bun run report` prints counts only: page requests by kind of page and UTC day
 (`requests_by_utc_day`: what is asked after 7 or 8 in a Connecticut evening counts under the next day), and
@@ -184,7 +184,7 @@ Run from `stack/` with Bun 1.4.4. `vite`, `tsc` and `wrangler` run on Node 24.
 
 The checks run the built Worker in local workerd, with a D1 of their own that is deleted afterwards. They call no cloud
 account and need no secret. Ports: `STACK_DOCKET_PORT`, `STACK_SIGNUP_PORT`, `STACK_PAGES_PORT`, `STACK_LIMITS_PORT`,
-`STACK_SHOTS_PORT`; `check:guard`, `check:load` and `check:release` take free ones. Chromium: `bunx playwright install chromium-headless-shell`, or set `CHROMIUM_PATH`.
+`STACK_SHOTS_PORT`, `STACK_BREAKS_PORT` (base, also uses base + 10 and + 20); `check:guard`, `check:load` and `check:release` take free ones. Chromium: `bunx playwright install chromium-headless-shell`, or set `CHROMIUM_PATH`.
 
 There are no unit tests (Jesse, 2026-10-09).
 

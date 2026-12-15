@@ -137,11 +137,12 @@ export const slugOf = (town: string) =>
 		.replace(/[^a-z0-9]+/g, "-")
 		.replace(/^-|-$/g, "");
 
-/** Page 1 is the plain address; anything but a whole number from 2 is dropped. */
+/** Page 1 is the plain address. Bound the offset before any database query. */
 export function readPage(value: unknown): number | undefined {
 	const page = typeof value === "string" ? Number(value) : value;
 	return typeof page === "number" &&
 		Number.isInteger(page) &&
+		String(value) === String(page) &&
 		page >= 2 &&
 		page <= 10_000
 		? page

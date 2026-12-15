@@ -487,10 +487,10 @@ async function lists(worker: BuiltWorker, bundle: BundleFile, today: string) {
 		"a town or an item that does not exist answers 404",
 	);
 	for (const query of [
-		"?town=&board=&kind=&page=1&utm_source=x",
-		"?board=constructor&kind=__proto__&upcoming=true&page=-1",
-		"?town=%7B%22a%22%3A1%7D&board=%5B1%5D&kind=null&page=1e9",
-		"?town=%3Cscript%3E&town=x&page=two",
+		"?town=&board=&kind=&utm_source=x",
+		"?board=constructor&kind=__proto__&upcoming=true",
+		"?town=%7B%22a%22%3A1%7D&board=%5B1%5D&kind=null",
+		"?town=%3Cscript%3E&town=x",
 	]) {
 		const odd = await read(worker, `/${query}`);
 		expect(

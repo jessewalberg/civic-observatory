@@ -616,7 +616,9 @@ function copyOf(one: Break, at: number): string {
 
 function run(one: Break, copy: string, runner: number) {
 	return new Promise<{ code: number | null; said: string }>((resolve) => {
-		const port = String(4400 + runner * 10);
+		const port = String(
+			Number(process.env.STACK_BREAKS_PORT ?? 4400) + runner * 10,
+		);
 		const command = [process.execPath, `scripts/check-${one.check}.ts`];
 		// The guard's check refuses to run with a network.
 		if (one.check === "guard") command.unshift("unshare", "-rn");
