@@ -1,9 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Cause, Effect, Exit, Logger, Option } from "effect";
+import { callerClass, pageKind, referrerBucket } from "@/lib/page-kind";
+import { ORIGIN } from "@/lib/site";
 import { env } from "./env";
 import { StorageError } from "./errors";
 import { writeLine } from "./log";
 import { commitSha } from "./release";
+
+const SITE_HOST = new URL(ORIGIN).hostname.toLowerCase();
 
 // One record for each request, of allowlisted values only: never a URL, a
 // query, an address, an email, a header or a body.
@@ -180,6 +184,12 @@ export async function serve<E>(
 	const release = /^[a-f0-9]{7,40}$/.test(commitSha) ? commitSha : "unknown";
 	const severity = status >= 500 ? "ERROR" : "INFO";
 	const named = scope.route ?? route;
+	const kind =
+		named === "ssr" && status === 200 && URL.canParse(request.url)
+			? (pageKind(new URL(request.url)) ?? "")
+			: "";
+	const caller = callerClass(request.headers.get("user-agent"));
+	const referrer = referrerBucket(request.headers.get("referer"), SITE_HOST);
 	const record = {
 		// Built from allowlisted values only; Workers Issues groups by this.
 		message: `${named} ${errorTag ?? status}`,
@@ -203,6 +213,9 @@ export async function serve<E>(
 			: "OTHER",
 		status,
 		elapsedMs: bounded(performance.now() - started, 86_400_000),
+		pageKind: kind,
+		callerClass: caller,
+		referrerBucket: referrer,
 		...(errorTag ? { errorTag } : {}),
 		...(hasDatabase ? { database } : {}),
 	};
@@ -215,7 +228,8 @@ export async function serve<E>(
 	}
 	// The same record in Workers Analytics Engine, at fixed positions: index
 	// route; blobs environment, release, route, method, error tag, severity,
-	// request ID; doubles status, elapsed ms, D1 ms, rows read, rows written.
+	// request ID, page kind, caller class, referrer bucket; doubles status,
+	// elapsed ms, D1 ms, rows read, rows written.
 	try {
 		env.REQUEST_RECORDS?.writeDataPoint({
 			indexes: [named],
@@ -227,6 +241,9 @@ export async function serve<E>(
 				errorTag ?? "",
 				severity,
 				requestId,
+				kind,
+				caller,
+				referrer,
 			],
 			doubles: [
 				status,

@@ -7,6 +7,11 @@ import { spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Browser, Page } from "@playwright/test";
 import { SIGNUP } from "../src/lib/limits";
+import {
+	CALLER_CLASSES,
+	PAGE_KINDS,
+	REFERRER_BUCKETS,
+} from "../src/lib/page-kind";
 import { TOKEN_KEY } from "../src/lib/site";
 import { type BuiltWorker, startBuiltWorker } from "./built-worker";
 import {
@@ -937,12 +942,15 @@ async function report() {
 	expect(
 		report.submissions === 4 &&
 			report.signups === 3 &&
+			report.professional_signups === 3 &&
+			report.non_professional_signups === 0 &&
 			JSON.stringify(report.signups_by_role) === '{"builder_developer":3}' &&
 			report.paid_intents === 1 &&
+			report.professional_paid_intents === 1 &&
 			JSON.stringify(report.paid_intents_by_role) ===
 				'{"builder_developer":1}' &&
 			report.signup_open === true,
-		"the report counts each email once, by the role of its earliest row, and an intent once an email",
+		"the report counts each email once, by the role of its earliest row, rolls up professional sign-ups, and counts an intent once an email",
 	);
 	const [firstTown] = Object.entries(
 		report.signups_by_town as Record<string, number>,
@@ -986,9 +994,13 @@ async function nothingKept() {
 		`the Worker logs records and nothing else${raw.length > 0 ? `, but logged:\n${raw.slice(0, 8).join("\n")}` : ""}`,
 	);
 	expect(records.length > 100, `${records.length} requests were recorded`);
-	const keys = new Set(
-		records.flatMap((line) => Object.keys(JSON.parse(line) as object)),
+	const parsed = records.map(
+		(line) => JSON.parse(line) as Record<string, unknown>,
 	);
+	const keys = new Set(parsed.flatMap((record) => Object.keys(record)));
+	const allowedKinds = new Set<string>(["", ...PAGE_KINDS]);
+	const allowedCallers = new Set<string>(CALLER_CLASSES);
+	const allowedReferrers = new Set<string>(REFERRER_BUCKETS);
 	expect(
 		[...keys].every((key) =>
 			[
@@ -1003,11 +1015,21 @@ async function nothingKept() {
 				"method",
 				"status",
 				"elapsedMs",
+				"pageKind",
+				"callerClass",
+				"referrerBucket",
 				"errorTag",
 				"database",
 			].includes(key),
-		),
-		"a record holds allowlisted fields only",
+		) &&
+			parsed.every(
+				(record) =>
+					!("route" in record) ||
+					(allowedKinds.has(String(record.pageKind)) &&
+						allowedCallers.has(String(record.callerClass)) &&
+						allowedReferrers.has(String(record.referrerBucket))),
+			),
+		"a record holds allowlisted fields and bucket values only",
 	);
 	for (const secret of secrets)
 		must(

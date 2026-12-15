@@ -2,6 +2,11 @@
 // (stack/README.md; no unit tests, Jesse 2026-10-09). The built Worker in local
 // workerd, with DOCKET_BUNDLE's file or the fixture. No cloud call.
 import type { Browser } from "@playwright/test";
+import {
+	CALLER_CLASSES,
+	PAGE_KINDS,
+	REFERRER_BUCKETS,
+} from "../src/lib/page-kind";
 import { ORIGIN, SITE_NAME } from "../src/lib/site";
 import { type BuiltWorker, startBuiltWorker } from "./built-worker";
 import {
@@ -581,6 +586,209 @@ async function withdrawnWhileKept(
 	await page.close();
 }
 
+/** Launch search and privacy-safe measurement checks (PROD-2921, PROD-2923). */
+async function searchAndMeasurement(
+	worker: BuiltWorker,
+	bundle: BundleFile,
+	paths: Record<string, string>,
+	documents: Map<string, Document>,
+) {
+	const h1Of = (html: string) =>
+		html
+			.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1]
+			?.replace(/<[^>]+>/g, "")
+			.replace(/\s+/g, " ")
+			.trim() ?? "";
+
+	// 1. Titles, H1s, and descriptions carry CT and planning/zoning/wetlands terms.
+	const home = documents.get("/") as Document;
+	const homeH1 = h1Of(home.html);
+	const homeDesc = home.meta.get("description") ?? "";
+	expect(
+		/\bCT\b/.test(home.title) &&
+			/planning/i.test(home.title) &&
+			/zoning/i.test(home.title) &&
+			/wetlands/i.test(home.title) &&
+			/\bCT\b/.test(homeH1) &&
+			/planning/i.test(homeH1) &&
+			/zoning/i.test(homeH1) &&
+			/wetlands/i.test(homeH1) &&
+			/\bCT\b/.test(homeDesc) &&
+			/planning and zoning/i.test(homeDesc) &&
+			/wetlands/i.test(homeDesc),
+		"/: title, h1 and description carry CT, planning, zoning and wetlands",
+	);
+
+	for (const key of ["town", "notCollected"] as const) {
+		const path = paths[key] as string;
+		const doc = documents.get(path) as Document;
+		const h1 = h1Of(doc.html);
+		const desc = doc.meta.get("description") ?? "";
+		expect(
+			/, CT\b/.test(doc.title) &&
+				/planning/i.test(doc.title) &&
+				/zoning/i.test(doc.title) &&
+				/wetlands/i.test(doc.title) &&
+				/, CT\b/.test(h1) &&
+				/planning/i.test(h1) &&
+				/zoning/i.test(h1) &&
+				/wetlands/i.test(h1) &&
+				/, CT\b/.test(desc) &&
+				/planning and zoning/i.test(desc) &&
+				/wetlands/i.test(desc),
+			`${path}: title, h1 and description carry CT, planning, zoning and wetlands`,
+		);
+	}
+
+	const itemPath = paths.item as string;
+	const itemDoc = documents.get(itemPath) as Document;
+	const itemH1 = h1Of(itemDoc.html);
+	const itemDesc = itemDoc.meta.get("description") ?? "";
+	expect(
+		/, CT:/.test(itemDoc.title) &&
+			/, CT$/.test(itemH1) &&
+			/, CT\b/.test(itemDesc),
+		`${itemPath}: title, h1 and description carry CT`,
+	);
+
+	// 2. Home links every town page (data-driven).
+	const homeTownLinks = new Set(
+		home.references.filter((ref) => /^\/town\/[a-z0-9-]+$/.test(ref)),
+	);
+	const expectedTowns = bundle.towns.map((town) => `/town/${slug(town)}`);
+	const collectedTowns = bundle.sources
+		.filter(({ boards }) => boards.some(({ status }) => status !== "blocked"))
+		.map(({ town }) => `/town/${slug(town)}`);
+	expect(
+		collectedTowns.every((path) => homeTownLinks.has(path)) &&
+			expectedTowns.every((path) => homeTownLinks.has(path)),
+		`/: links all ${expectedTowns.length} town pages (${collectedTowns.length} collected)`,
+	);
+
+	// 3. Sitemap carries truthful <lastmod> from release/item timestamps.
+	const smText = await (await worker.send("/sitemap.xml")).text();
+	const urlEntries = [
+		...smText.matchAll(
+			/<url><loc>([^<]+)<\/loc>(?:<lastmod>(\d{4}-\d\d-\d\d)<\/lastmod>)?<\/url>/g,
+		),
+	];
+	const releaseDay = bundle.generated_at.slice(0, 10);
+	const collectedById = new Map(
+		bundle.items.map((item) => [
+			item.id,
+			String(item.collected_at).slice(0, 10),
+		]),
+	);
+	const totalExpected = 4 + bundle.towns.length + bundle.items.length;
+	must(
+		urlEntries.length === totalExpected,
+		`/sitemap.xml has ${urlEntries.length} url entries, expected ${totalExpected}`,
+	);
+	for (const [, loc, lastmod] of urlEntries) {
+		const path = (loc ?? "").slice(ORIGIN.length);
+		const expectedDay = path.startsWith("/item/")
+			? (collectedById.get(path.slice("/item/".length)) ?? releaseDay)
+			: releaseDay;
+		must(
+			lastmod === expectedDay,
+			`/sitemap.xml ${path}: lastmod is ${lastmod ?? "missing"}, expected ${expectedDay}`,
+		);
+	}
+	expect(
+		true,
+		`/sitemap.xml carries truthful <lastmod> on all ${urlEntries.length} URLs`,
+	);
+
+	// 4. Workers Analytics Engine blobs 8-10 (pageKind, callerClass, referrerBucket).
+	await worker.configure({
+		bindings: { APP_ENV: "preview", LOCAL_TODAY: bundle.window.end },
+		captureRecords: true,
+	});
+	const beforePoints = worker.dataPoints.length;
+	const probes: {
+		path: string;
+		ua: string;
+		referer?: string;
+		expected: [string, string, string];
+	}[] = [
+		{
+			path: "/",
+			ua: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+			referer:
+				"https://www.google.com/search?q=secret-query-never-logged-12345",
+			expected: ["home", "browser", "search"],
+		},
+		{
+			path: paths.town as string,
+			ua: "Googlebot/2.1 (+http://www.google.com/bot.html)",
+			expected: ["town", "bot", "none"],
+		},
+		{
+			path: paths.item as string,
+			ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15",
+			referer: "https://along195.com/archive/private-path-999",
+			expected: ["item", "browser", "along195"],
+		},
+		{
+			path: "/method",
+			ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Firefox/133.0",
+			referer: `${ORIGIN}/town/secret-ref-path`,
+			expected: ["method", "browser", "self"],
+		},
+	];
+	const ids: string[] = [];
+	for (const probe of probes) {
+		const res = await worker.send(probe.path, {
+			headers: {
+				"User-Agent": probe.ua,
+				...(probe.referer ? { Referer: probe.referer } : {}),
+			},
+		});
+		await res.text();
+		ids.push(res.headers.get("x-request-id") ?? "");
+	}
+	for (let tries = 0; tries < 40; tries++) {
+		if (
+			ids.every((id) =>
+				worker.dataPoints.slice(beforePoints).some((p) => p.blobs?.[6] === id),
+			)
+		)
+			break;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	const captured = worker.dataPoints.slice(beforePoints);
+	const allowedKinds = new Set<string>(["", ...PAGE_KINDS]);
+	const allowedCallers = new Set<string>(CALLER_CLASSES);
+	const allowedReferrers = new Set<string>(REFERRER_BUCKETS);
+	for (const [at, probe] of probes.entries()) {
+		const point = captured.find((p) => p.blobs?.[6] === ids[at]);
+		must(
+			point !== undefined &&
+				point.blobs?.length === 10 &&
+				point.blobs[7] === probe.expected[0] &&
+				point.blobs[8] === probe.expected[1] &&
+				point.blobs[9] === probe.expected[2],
+			`REQUEST_RECORDS for ${probe.path}: got ${JSON.stringify(point?.blobs?.slice(7))}, expected ${JSON.stringify(probe.expected)}`,
+		);
+	}
+	const serialized = JSON.stringify(captured);
+	expect(
+		captured.every(
+			(p) =>
+				allowedKinds.has(p.blobs?.[7] ?? "") &&
+				allowedCallers.has(p.blobs?.[8] ?? "") &&
+				allowedReferrers.has(p.blobs?.[9] ?? ""),
+		) &&
+			!/secret-query|private-path|secret-ref|Mozilla\/5\.0|Googlebot/i.test(
+				serialized,
+			),
+		"REQUEST_RECORDS blobs 8-10 hold allowlisted pageKind, callerClass and referrerBucket only, with no UA, URL or host",
+	);
+	await worker.configure({
+		bindings: { LOCAL_TODAY: bundle.window.end },
+	});
+}
+
 /** D1 does not answer. */
 async function broken(worker: BuiltWorker, paths: Record<string, string>) {
 	await worker.configure({ bindings: { APP_ENV: "preview" }, noData: true });
@@ -630,6 +838,7 @@ try {
 	await loadInto(worker, bundle);
 	const paths = kinds(bundle);
 	const documents = await heads(worker, paths);
+	await searchAndMeasurement(worker, bundle, paths, documents);
 	await otherAnswers(worker);
 	await references(worker, documents);
 	browser = await launch();

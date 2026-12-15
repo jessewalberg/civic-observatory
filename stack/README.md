@@ -98,7 +98,7 @@ withdraws what a later one drops.
 
 No email is sent, and the page says so. `bun run report` prints counts only: page requests by kind of page and UTC day
 (`requests_by_utc_day`: what is asked after 7 or 8 in a Connecticut evening counts under the next day), and
-sign-ups. It counts each email once: the earliest row that is there gives its role and towns, and a paid intent counts
+sign-ups (including `professional_signups`, `non_professional_signups`, and `professional_paid_intents`). It counts each email once: the earliest row that is there gives its role and towns, and a paid intent counts
 once for an email, whichever of its rows has it. Page requests are requests, not people; they count answers of 200 to a
 `GET` of a page.
 
@@ -119,7 +119,9 @@ An address is not proven to belong to whoever typed it.
   showing it and learns that an item was withdrawn; so does the sitemap. An answer to a call, and a page that could not be
   read, is `no-store`. Static files keep their own (`public/_headers`).
 - `src/server/observability.ts`: one record for each request, of allowlisted values only: route, method, status, time, D1
-  counts, release. Never a URL, a query, an address, an email, a header or a body.
+  counts, release, plus `pageKind` (`blob8`), `callerClass` (`bot` or `browser`, `blob9`), and `referrerBucket` (`none`,
+  `self`, `search`, `along195`, or `other`, `blob10`). Never a URL, a query, an address, an email, a raw header (user-agent
+  or referer host/URL), or a body.
 - The framework prints the errors it catches, and a parser's message quotes what it could not read. So a call that is not
   a JSON object is a 400 before the framework reads it, and on a stage the console prints the class of a caught error and
   no more (`src/server/log.ts`). A page that cannot read D1 is a 503 that says nothing of the inside.
@@ -158,6 +160,15 @@ word. What that is, and how it is proven, is in the runbook (section 3).
 `alchemy`, `@alchemy.run/cloudflare`, `@effect/platform-bun` and `@effect/platform-node` are development tools, like Vite and
 Wrangler: nothing of them is in the Worker or in a page.
 
+## Telling search engines (IndexNow)
+
+The site's public IndexNow key lives in `src/lib/indexnow.ts` and `public/<key>.txt` (exact UTF-8 key bytes, served as
+`text/plain` by Cloudflare static assets with `public/_headers`). `bun scripts/submit-indexnow.ts` runs in dry-run mode by
+default (or with `--dry-run`), verifying the key file and `/sitemap.xml` and printing the JSON payload it would send without
+making any POST. With `--send`, it POSTs once to `https://api.indexnow.org/indexnow` (never retried, never invoked by CI,
+the Worker, or `production.yml`, and refused on any non-production stage or any sitemap carrying `X-Robots-Tag: noindex`).
+The single post-cutover send waits for the C4 launch card (`docs/runbooks/release.md`, section 4).
+
 ## Commands
 
 Run from `stack/` with Bun 1.4.4. `vite`, `tsc` and `wrangler` run on Node 24.
@@ -173,7 +184,8 @@ Run from `stack/` with Bun 1.4.4. `vite`, `tsc` and `wrangler` run on Node 24.
 | `bun run plan:preview`, `deploy:preview`, `plan:production` | Through the guard, with the operator's own token ([runbook](docs/runbooks/release.md)). |
 | `bun run check:docket` | Loads a bundle (`DOCKET_BUNDLE=<file>`, or the fixture) and reads every page of it from the built Worker; every refusal; releases that drop, change and add items; loads that are interrupted. |
 | `bun run check:signup` | The limits under 50 concurrent submissions, tokens, removal, the closed row, hostile input, what records and D1 hold, and that no order of calls answers differently for an address that was there before. |
-| `bun run check:pages` | Every kind of page over HTTP and in Chromium: status, head, headers, hosts, console, width, keyboard, no script, weight. |
+| `bun run check:pages` | Every kind of page over HTTP and in Chromium: status, head, headers, hosts, console, width, keyboard, no script, weight, SEO titles/town links/sitemap `<lastmod>`, and Analytics Engine blobs. |
+| `bun run check:indexnow` | The IndexNow key file, dry-run output, stand-in POST, and refusals (off production, bad key file, bad sitemap). |
 | `bun run check:limits` | The rate limit, the body limit, the headers, the old function path, the stages' robots and https. |
 | `unshare -rn bun run check:guard` | What each stage declares, and every way to fall short of the production job: the guard, Alchemy's own command line, the domain and the operator's scripts. Refuses to run with a network. |
 | `bun run check:load` | The remote load, the report and the switch against stand-ins: every refusal, Wrangler's own proxy, lost answers, kills, two loads at once. |
@@ -183,8 +195,8 @@ Run from `stack/` with Bun 1.4.4. `vite`, `tsc` and `wrangler` run on Node 24.
 | `bun run screenshots <folder>` | Pictures of the pages, for a person to look at. |
 
 The checks run the built Worker in local workerd, with a D1 of their own that is deleted afterwards. They call no cloud
-account and need no secret. Ports: `STACK_DOCKET_PORT`, `STACK_SIGNUP_PORT`, `STACK_PAGES_PORT`, `STACK_LIMITS_PORT`,
-`STACK_SHOTS_PORT`; `check:guard`, `check:load` and `check:release` take free ones. Chromium: `bunx playwright install chromium-headless-shell`, or set `CHROMIUM_PATH`.
+account and need no secret. Ports: `STACK_DOCKET_PORT`, `STACK_SIGNUP_PORT`, `STACK_PAGES_PORT`, `STACK_INDEXNOW_PORT`,
+`STACK_LIMITS_PORT`, `STACK_SHOTS_PORT`; `check:guard`, `check:load` and `check:release` take free ones. Chromium: `bunx playwright install chromium-headless-shell`, or set `CHROMIUM_PATH`.
 
 There are no unit tests (Jesse, 2026-10-09).
 

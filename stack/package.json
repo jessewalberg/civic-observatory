@@ -16,6 +16,7 @@
 		"check:docket": "bun scripts/check-docket.ts",
 		"check:signup": "bun scripts/check-signup.ts",
 		"check:pages": "bun scripts/check-pages.ts",
+		"check:indexnow": "bun scripts/check-indexnow.ts",
 		"check:limits": "bun scripts/check-limits.ts",
 		"check:guard": "bun scripts/check-guard.ts",
 		"check:load": "bun scripts/check-load.ts",

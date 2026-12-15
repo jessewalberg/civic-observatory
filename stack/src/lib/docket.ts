@@ -67,6 +67,16 @@ export const ROLES = {
 } as const;
 export type Role = keyof typeof ROLES;
 
+/** Land-use professional roles tracked against the launch experiment stop rule. */
+export const PROFESSIONAL_ROLES = [
+	"builder_developer",
+	"contractor",
+	"real_estate",
+	"land_use_lawyer",
+	"engineer_surveyor",
+	"lender_appraiser",
+] as const satisfies readonly Role[];
+
 export interface Item {
 	id: string;
 	town: string;
