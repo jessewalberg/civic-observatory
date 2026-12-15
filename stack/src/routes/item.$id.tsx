@@ -128,7 +128,7 @@ function ItemPage({ item }: { item: Item }) {
 			</section>
 			<p>
 				<a href={`/#${SIGN_UP}`}>Follow {item.town} land-use filings</a> when
-				weekly digests start.
+				email alerts start.
 			</p>
 			<p className="note">
 				The matter and the outcome are our summaries; the document is the

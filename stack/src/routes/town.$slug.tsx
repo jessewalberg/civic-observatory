@@ -89,7 +89,7 @@ function TownRoute() {
 			</p>
 			<p>
 				<a href={`/#${SIGN_UP}`}>Follow {town.town} land-use alerts</a> when
-				weekly source-linked digests start.
+				email alerts start.
 			</p>
 			{town.collected || list.total > 0 ? (
 				<section id={LIST}>

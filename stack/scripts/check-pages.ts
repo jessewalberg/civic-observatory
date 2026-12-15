@@ -710,6 +710,14 @@ async function searchAndMeasurement(
 		`${itemPath}: title, h1 and description carry CT`,
 	);
 
+	// No page promises an email cadence nobody has decided.
+	for (const [path, doc] of documents) {
+		expect(
+			!/\bweekly\b/i.test(doc.html),
+			`${path}: promises no weekly cadence`,
+		);
+	}
+
 	// 2. Home lede, sign-up CTA, and plain sign-up links on town & item pages (PROD-2920).
 	const lede =
 		home.html
