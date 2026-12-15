@@ -9,7 +9,7 @@ import {
 	useState,
 } from "react";
 import { ROLES, type Town } from "@/lib/docket";
-import { TOKEN_KEY } from "@/lib/site";
+import { SIGN_UP, TOKEN_KEY } from "@/lib/site";
 import { sendIntent, sendRemoval, submitSignup } from "@/server/functions";
 
 /** What the button says, word for word. */
@@ -93,7 +93,7 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 		section.current?.scrollIntoView({ block: "start" });
 	}, [said]);
 	return (
-		<section className="sign-up" ref={section}>
+		<section id={SIGN_UP} className="sign-up" ref={section}>
 			<h2
 				ref={heading}
 				tabIndex={-1}
@@ -103,7 +103,9 @@ export function SignUp({ open, towns }: { open: boolean; towns: Town[] }) {
 						: undefined
 				}
 			>
-				{saved ? "This browser signed up" : "Sign up"}
+				{saved
+					? "This browser signed up"
+					: "Get Tolland County land-use alerts"}
 			</h2>
 			{typeof said !== "string" && (
 				<output className="said" id={resultId} aria-live="off">
@@ -201,8 +203,9 @@ function SignUpForm({
 	return (
 		<form method="post" onSubmit={submit} data-ready={ready}>
 			<p>
-				Leave an address and the towns you follow, and we will write when email
-				alerts start. No email is sent now.
+				Pick the towns you follow. We will email you when email alerts start,
+				and you can flag interest in instant alerts once you sign up. No email
+				is sent now.
 			</p>
 			<div className="fields">
 				<label>
