@@ -572,14 +572,57 @@ async function keyboard(browser: Browser, worker: BuiltWorker) {
 	await page.keyboard.type("Resident");
 	await page.keyboard.press("Tab");
 	await page.keyboard.press("Space");
-	await page.locator('input[name="email"]').press("Enter");
-	await page.getByRole("button", { name: "Remove my address" }).waitFor();
+	const submit = page.getByRole("button", { name: "Sign up", exact: true });
+	await submit.scrollIntoViewIfNeeded();
+	await submit.press("Enter");
+	const remove = page.getByRole("button", { name: "Remove my address" });
+	await remove.waitFor();
+	const status = page.getByRole("status");
 	must(
-		(await page.getByRole("status").innerText()) === "Signed up.",
+		(await status.innerText()) === "Signed up.",
 		"a screen reader is told that the sign-up went through",
 	);
-	await page.getByRole("button", { name: "Remove my address" }).press("Enter");
+	const heading = page.locator(".sign-up h2");
+	const intent = page.getByRole("button", { name: /^Tell me when paid/ });
+	const email = page.locator('input[name="email"]');
+	const inView = (element: Element) => {
+		const { top, bottom, height } = element.getBoundingClientRect();
+		return top >= 0 && bottom <= window.innerHeight && height > 0;
+	};
+	const focused = (element: Element) => element === document.activeElement;
+	must(
+		(await heading.evaluate(inView)) &&
+			(await intent.evaluate(inView)) &&
+			(await remove.evaluate(inView)) &&
+			(await status.evaluate(inView)),
+		"the signed-up heading, both actions and confirmation are in view",
+	);
+	must(
+		(await heading.evaluate(focused)) &&
+			(await status.getAttribute("aria-live")) === "off",
+		"the signed-up heading has focus without a second live announcement",
+	);
+	await page.keyboard.press("Tab");
+	must(await intent.evaluate(focused), "Tab reaches paid intent");
+	await page.keyboard.press("Tab");
+	must(await remove.evaluate(focused), "Tab reaches removal");
+	await page.keyboard.press("Enter");
 	await page.getByText("Done.").waitFor();
+	must(
+		(await heading.evaluate(focused)) &&
+			(await heading.evaluate(inView)) &&
+			(await status.evaluate(inView)),
+		"removal focuses the restored heading and shows the confirmation",
+	);
+	const resultId = await status.getAttribute("id");
+	must(
+		(await status.getAttribute("aria-live")) === "off" &&
+			!!resultId &&
+			(await heading.getAttribute("aria-describedby")) === resultId,
+		"the removal message describes the heading without a second live announcement",
+	);
+	await page.keyboard.press("Tab");
+	must(await email.evaluate(focused), "Tab returns to the email field");
 	await page.close();
 	await worker.sql("UPDATE settings SET signup_open = 0");
 	expect(
