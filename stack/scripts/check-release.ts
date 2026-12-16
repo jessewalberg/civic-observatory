@@ -5,7 +5,7 @@
 //     workerd on a made-up release of more than 300 items, bound as each stage is: it
 //     passes, and it fails for each thing it checks when that one thing is broken.
 //  2. .github/workflows, read as data: who may start what, what each step may know, that
-//     nothing else deploys, and that a pull request starts the two checking jobs alone.
+//     nothing else deploys, and that the additional PR workflows are read-only.
 //  3. production.yml's own steps, run in order with their own conditions, against
 //     stand-ins for Cloudflare's and GitHub's APIs, for the zone, and for Alchemy's
 //     command line; the guard, the domain, wait and check scripts are the real ones.
@@ -631,6 +631,24 @@ const MOVES = "steps.inspect.outputs.move == 'true'";
 const CUTOVER = "steps.inspect.outputs.cutover == 'true'";
 const SECRET = "${{ secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN }}";
 
+function checkReadOnlyWorkflow(name: string) {
+	const workflow = readWorkflow(name);
+	const jobs = Object.values(workflow.jobs);
+	const readOnly = (permissions: unknown) =>
+		typeof permissions === "object" && permissions !== null && !Array.isArray(permissions) &&
+		Object.values(permissions).every((scope) => scope === "read" || scope === "none");
+	check(
+		readOnly(workflow.permissions) && jobs.length > 0 &&
+			jobs.every((job) => job.permissions === undefined || readOnly(job.permissions)),
+		`${name}: read-only permissions for the workflow and every job`,
+	);
+	check(
+		jobs.every((job) => Array.isArray(job.steps) && job.steps.length > 0 &&
+			job.steps.every((step) => !/deploy|alchemy|wrangler/i.test(JSON.stringify(step)))),
+		`${name}: no deploy, Alchemy or Wrangler step`,
+	);
+}
+
 function workflowFacts() {
 	const source = readFileSync(join(workflows, "production.yml"), "utf8");
 	const workflow = readWorkflow("production.yml");
@@ -743,8 +761,10 @@ function workflowFacts() {
 	check(!runs.some((run) => run.includes("${{")), "production.yml: no expression is pasted into a command");
 
 	// The rest of the workflows.
-	const others = readdirSync(workflows).filter((name) => name !== "production.yml");
-	check(same(others, ["deploy.yml"]), "there is one other workflow");
+	const readOnly = ["final-boss-check.yml", "preview-backstop.yml"];
+	const others = readdirSync(workflows).filter((name) => name !== "production.yml").sort();
+	check(same(others, ["deploy.yml", ...readOnly]), "only the expected verification workflows accompany production.yml");
+	for (const name of readOnly) checkReadOnlyWorkflow(name);
 	const other = readFileSync(join(workflows, "deploy.yml"), "utf8");
 	const checking = readWorkflow("deploy.yml");
 	check(

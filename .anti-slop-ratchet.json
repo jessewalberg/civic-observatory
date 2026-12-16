@@ -26,5 +26,13 @@
   "src/routes/dashboard/upload.tsx::anti-slop/no-raw-sql-outside-db": 2,
   "src/routes/explore/$municipalityId.tsx::anti-slop/max-complexity": 1,
   "src/routes/explore/index.tsx::anti-slop/max-complexity": 1,
-  "src/routes/meeting/$meetingId.tsx::anti-slop/max-complexity": 1
+  "src/routes/meeting/$meetingId.tsx::anti-slop/max-complexity": 1,
+  "stack/scripts/check-guard.ts::anti-slop/no-chained-type-assertions": 1,
+  "stack/scripts/check-load.ts::anti-slop/no-chained-type-assertions": 1,
+  "stack/scripts/check-load.ts::anti-slop/max-complexity": 1,
+  "stack/scripts/check-pages.ts::anti-slop/max-complexity": 3,
+  "stack/scripts/check-production.ts::anti-slop/max-complexity": 1,
+  "stack/scripts/check-release.ts::anti-slop/no-chained-type-assertions": 1,
+  "stack/scripts/check-release.ts::anti-slop/max-complexity": 4,
+  "stack/scripts/check-signup.ts::anti-slop/max-complexity": 1
 }

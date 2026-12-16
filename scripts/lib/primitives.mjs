@@ -148,7 +148,9 @@ export function validateAgentDocs(rootDir) {
 	) {
 		errors.push("CLAUDE.md must exist and reference AGENTS.md");
 	}
-	const pkgPath = existsSync(join(rootDir, "stack", "package.json"))
+	const pkgPath = existsSync(
+		join(rootDir, "stack", "scripts", "check-lint-suppressions.mjs"),
+	)
 		? join(rootDir, "stack", "package.json")
 		: join(rootDir, "package.json");
 	if (existsSync(pkgPath)) {
