@@ -333,7 +333,7 @@ export function readBundle(raw: unknown): Bundle {
 
 	if (reasons.length > 0) throw new Refused(reasons);
 	return {
-		...(raw as unknown as Bundle),
+		...(raw as Omit<Bundle, "digest" | "meetingOf">),
 		digest: createHash("sha256").update(JSON.stringify(raw)).digest("hex"),
 		meetingOf,
 	};

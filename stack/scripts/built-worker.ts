@@ -279,6 +279,9 @@ export async function startBuiltWorker(
 			const response = await send("/", {
 				method: "POST",
 				headers: { "MF-Route-Override": "ops" },
+				// The ops Worker always consumes the body. Reuse its connection so
+				// long local runs do not exhaust the loopback port range.
+				keepalive: true,
 				body: JSON.stringify([[statement, params]]),
 			});
 			if (!response.ok) throw new Error(await response.text());

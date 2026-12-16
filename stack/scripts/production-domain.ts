@@ -398,6 +398,16 @@ async function readCutover(): Promise<Cutover> {
 		return fail`Refusing: ${successes} counts ${number(succeeded.total_count)} and lists ${counted.length}. ${LATE}`;
 
 	const listed = await every<Run>(called, runs, "workflow_runs", since);
+	return readAttempts(listed, called);
+}
+
+interface EndedAttempt {
+	run: Run;
+	attempt: number;
+}
+
+/** Confirm the history is complete before deciding that no attempt succeeded. */
+async function readAttempts(listed: Run[], called: Line): Promise<Cutover> {
 	// This run, by the numbers the runner has; on another machine there is none.
 	const own = inJob() ? Number(process.env.GITHUB_RUN_ID) : undefined;
 	const attempts = Number(process.env.GITHUB_RUN_ATTEMPT);
@@ -405,6 +415,11 @@ async function readCutover(): Promise<Cutover> {
 		return fail`GITHUB_RUN_ATTEMPT is unreadable.`;
 	if (inJob() && !listed.some(({ id }) => id === own))
 		return fail`Refusing: GitHub does not list this run. ${LATE}`;
+	checkRunNumbers(listed, called);
+	return inspectAttempts(listed, own, attempts);
+}
+
+function checkRunNumbers(listed: Run[], called: Line) {
 	// GitHub numbers a workflow's runs one after another.
 	const numbers = listed
 		.map((run) => number(run.run_number))
@@ -417,8 +432,14 @@ async function readCutover(): Promise<Cutover> {
 	);
 	if (gap >= 0)
 		return fail`Refusing: ${called} has run ${number(numbers[gap])} and not the one before it. ${LATE}`;
+}
 
-	const ended: { run: Run; attempt: number }[] = [];
+async function inspectAttempts(
+	listed: Run[],
+	own: number | undefined,
+	attempts: number,
+): Promise<Cutover> {
+	const ended: EndedAttempt[] = [];
 	for (const { id } of listed) {
 		const one = told`GitHub's record of run ${id}`;
 		const now = id === own ? undefined : await github<Run>(one, `/runs/${id}`);
@@ -436,6 +457,11 @@ async function readCutover(): Promise<Cutover> {
 		}
 	}
 
+	return readCutoverJobs(ended);
+}
+
+/** Without a success, look for moves and writes that could still land. */
+async function readCutoverJobs(ended: EndedAttempt[]): Promise<Cutover> {
 	const cutover: Cutover = { finished: false };
 	for (const { run, attempt } of ended) {
 		const whose = told`run ${run.id}, attempt ${attempt}`;
@@ -471,6 +497,39 @@ async function readCutover(): Promise<Cutover> {
 // ---------------------------------------------------------------------------
 // The commands.
 
+function requireSafeCutover(
+	legacy: boolean,
+	{ finished, moved, open }: Cutover,
+) {
+	if (legacy && finished)
+		return fail`Refusing: ${DOMAIN} was given back to ${OLD} after a finished release, and no push or re-run moves it again (${RUNBOOK}, Going forward again).`;
+	if (open)
+		return fail`Refusing: ${open.whose} may still write the domain, after its end. Nothing was changed. A run may go on after ${instant(open.until)} (${RUNBOOK}, section 3).`;
+	// Nothing says whose the move was, so nothing says that a run may undo it.
+	if (!legacy && !finished && !moved)
+		return fail`Refusing: ${DOMAIN} is on ${NEW}, and GitHub shows no run since ${instant(Date.parse(CUTOVER_SINCE))} that finished the cutover and none that moved the domain. Nothing was changed. Read the runs (gh run list --workflow production.yml), then ${RUNBOOK}, section 7.`;
+}
+
+function reportCutover(legacy: boolean, { finished, moved, open }: Cutover) {
+	say(
+		told`cutover: ${
+			finished
+				? legacy
+					? told`finished, and the domain was given back by hand since`
+					: told`finished; a later release leaves the domain, the data and the sign-up switch as they are`
+				: legacy
+					? told`the first one; this run waits for the load and moves the domain`
+					: moved
+						? told`the first one did not finish; a run carries it on, and gives the domain back if it fails (moved by ${moved})`
+						: told`unknown; GitHub shows no run that finished it and none that moved the domain, so no run goes on`
+		}`,
+	);
+	if (open)
+		say(
+			told`${open.whose} may still write the domain: no run goes on before ${instant(open.until)}`,
+		);
+}
+
 async function inspect(accountId: string, before: Attachment | undefined) {
 	const job = inJob();
 	// Nobody, or a Worker this file does not know: a person must look first.
@@ -495,38 +554,16 @@ async function inspect(accountId: string, before: Attachment | undefined) {
 		);
 		return;
 	}
-	const { finished, moved, open } = await readCutover();
-	if (job && legacy && finished)
-		return fail`Refusing: ${DOMAIN} was given back to ${OLD} after a finished release, and no push or re-run moves it again (${RUNBOOK}, Going forward again).`;
-	const opens = open && instant(open.until);
-	if (job && open && opens)
-		return fail`Refusing: ${open.whose} may still write the domain, after its end. Nothing was changed. A run may go on after ${opens} (${RUNBOOK}, section 3).`;
-	// Nothing says whose the move was, so nothing says that a run may undo it.
-	if (job && !legacy && !finished && !moved)
-		return fail`Refusing: ${DOMAIN} is on ${NEW}, and GitHub shows no run since ${instant(Date.parse(CUTOVER_SINCE))} that finished the cutover and none that moved the domain. Nothing was changed. Read the runs (gh run list --workflow production.yml), then ${RUNBOOK}, section 7.`;
+	const cutover = await readCutover();
+	if (job) requireSafeCutover(legacy, cutover);
 	// Only a run that would move the domain stops for the block, before it does
 	// anything: the old Worker, which a give-back serves again, needs it.
 	const moves = job && legacy;
 	const block = await readBlock(moves ? 5 : 2);
 	if (moves && block !== "on")
 		return fail`Refusing: ${BLOCK} is ${blockIs(block)} while ${OLD} serves ${DOMAIN}. Nothing was changed, and no run changes it: see ${RUNBOOK}, section 7.`;
-	say(
-		told`cutover: ${
-			finished
-				? legacy
-					? told`finished, and the domain was given back by hand since`
-					: told`finished; a later release leaves the domain, the data and the sign-up switch as they are`
-				: legacy
-					? told`the first one; this run waits for the load and moves the domain`
-					: moved
-						? told`the first one did not finish; a run carries it on, and gives the domain back if it fails (moved by ${moved})`
-						: told`unknown; GitHub shows no run that finished it and none that moved the domain, so no run goes on`
-		}`,
-	);
-	if (open && opens)
-		say(
-			told`${open.whose} may still write the domain: no run goes on before ${opens}`,
-		);
+	reportCutover(legacy, cutover);
+	const { finished } = cutover;
 	if (job && process.env.GITHUB_OUTPUT)
 		appendFileSync(
 			process.env.GITHUB_OUTPUT,
