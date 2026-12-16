@@ -9,6 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import {
@@ -28,14 +29,18 @@ import {
 } from "./run-e2e-measured.mjs";
 
 describe("portfolio verification primitives (100% covered)", () => {
+	// /var/tmp where it exists (the HP keeps scratch off the /tmp RAM disk); the OS temp dir elsewhere (Windows `bot`).
+	const sandboxBase = existsSync("/var/tmp") ? "/var/tmp" : tmpdir();
 	let sandbox = "";
 
 	beforeEach(() => {
-		sandbox = mkdtempSync("/var/tmp/primitives-spec-");
+		sandbox = mkdtempSync(join(sandboxBase, "primitives-spec-"));
 	});
 
 	afterEach(() => {
-		rmSync(sandbox, { force: true, recursive: true });
+		// On Windows, Bun's rmSync("") empties the current directory (the repository); never call it unset.
+		if (sandbox) rmSync(sandbox, { force: true, recursive: true });
+		sandbox = "";
 	});
 
 	test("classifyVerifyMode, changedFilesSinceBase (--no-renames), and pre-push fail-closed verifier guard", () => {

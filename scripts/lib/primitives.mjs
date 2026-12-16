@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 const DOCS_ONLY = /^(?:docs\/|README\.md$|CHANGELOG\.md$)/;
@@ -116,7 +116,8 @@ export function checkRepoSuppressions(rootDir, ratchetCounts = {}) {
 	const counts = {};
 	const unratcheted = [];
 	for (const full of walkSourceFiles(rootDir)) {
-		const rel = relative(rootDir, full);
+		// Baseline keys use / on every OS so a ratchet entry such as src/legacy.ts matches on Windows.
+		const rel = relative(rootDir, full).split(sep).join("/");
 		const hits = scanSourceForSuppressions(rel, readFileSync(full, "utf8"));
 		if (hits.length > 0) {
 			counts[rel] = hits.length;
