@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -302,5 +303,31 @@ describe("portfolio verification primitives (100% covered)", () => {
 		} finally {
 			await new Promise((resolve) => srv.close(resolve));
 		}
+	});
+
+	test("gate scripts key paths with / on every OS and never remove an unset sandbox", () => {
+		// Windows `bot`: relative() returns backslashes, which miss every ratchet entry and path rule (PR #94 review).
+		const scriptsDir = import.meta.dirname;
+		const files = [
+			...readdirSync(scriptsDir).map((name) => join(scriptsDir, name)),
+			...readdirSync(join(scriptsDir, "lib")).map((name) =>
+				join(scriptsDir, "lib", name),
+			),
+		].filter((file) => file.endsWith(".mjs") && !file.endsWith(".spec.mjs"));
+		const unnormalized = [];
+		for (const file of files) {
+			for (const line of readFileSync(file, "utf8").split("\n")) {
+				if (
+					/\brelative\(/.test(line) &&
+					!line.includes('.split(sep).join("/")')
+				) {
+					unnormalized.push(`${file}: ${line.trim()}`);
+				}
+			}
+		}
+		assert.deepEqual(unnormalized, []);
+		const self = readFileSync(join(scriptsDir, "primitives.spec.mjs"), "utf8");
+		assert.match(self, /if \(sandbox\) rmSync\(sandbox/);
+		assert.doesNotMatch(self, /mkdtempSync\("\/var\/tmp/);
 	});
 });
