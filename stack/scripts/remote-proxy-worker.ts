@@ -1,7 +1,6 @@
 // What remote-proxy.ts uploads as an edge preview: Wrangler's own proxy Worker for a
 // remote binding, with a deadline of its own. A preview that somebody left behind, and a
 // request that arrives late, can do nothing once it has passed.
-// @ts-expect-error Wrangler ships it without types.
 import proxy from "../node_modules/wrangler/wrangler-dist/ProxyServerWorker.js";
 
 interface Session {

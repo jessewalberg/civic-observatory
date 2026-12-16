@@ -127,6 +127,17 @@ async function settle<E>(
 	};
 }
 
+function requestResponse(response: Response, scope: Scope, requestId: string) {
+	const headers = new Headers(response.headers);
+	headers.set("X-Request-ID", requestId);
+	for (const [name, value] of scope.headers ?? []) headers.set(name, value);
+	const status =
+		scope.status !== undefined && [200, 500].includes(response.status)
+			? scope.status
+			: response.status;
+	return new Response(response.body, { status, headers });
+}
+
 /**
  * One HTTP boundary and one record per request. A boundary nested inside
  * another (a server route under the Worker entry) only maps its own typed
@@ -170,14 +181,8 @@ export async function serve<E>(
 	const settled = await scopes.run(scope, () => settle(request, handle));
 	const response = settled.response;
 	const errorTag = scope.errorTag ?? settled.errorTag;
-	const headers = new Headers(response.headers);
-	headers.set("X-Request-ID", requestId);
-	for (const [name, value] of scope.headers ?? []) headers.set(name, value);
-	const status =
-		scope.status !== undefined && [200, 500].includes(response.status)
-			? scope.status
-			: response.status;
-	const result = new Response(response.body, { status, headers });
+	const result = requestResponse(response, scope, requestId);
+	const { status } = result;
 	const environment = /^(local|preview|production)$/.test(env.APP_ENV)
 		? env.APP_ENV
 		: "unknown";

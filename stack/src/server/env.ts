@@ -16,5 +16,5 @@ export interface AppEnv {
 }
 // Defer binding lookup until a Worker request, including during local Vite SSR.
 export const env = new Proxy({} as AppEnv, {
-	get: (_, key) => (cloudflare.env as unknown as AppEnv)[key as keyof AppEnv],
+	get: (_, key) => (cloudflare.env as AppEnv)[key as keyof AppEnv],
 });

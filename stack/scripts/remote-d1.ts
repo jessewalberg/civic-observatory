@@ -149,7 +149,7 @@ async function connect(token: string, accountId: string, id: string) {
 			...(CLOUDFLARE().startsWith("http://127.0.0.1")
 				? { CLOUDFLARE_API_BASE_URL: `${CLOUDFLARE()}/client/v4` }
 				: {}),
-		} as unknown as NodeJS.ProcessEnv,
+		} as NodeJS.ProcessEnv,
 	});
 	const end = () => {
 		child.stdin.end();
