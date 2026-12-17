@@ -231,3 +231,18 @@ export const placeOf = (item: Item) =>
 	item.address ??
 	item.caseNumber ??
 	(item.parcel ? `Parcel ${item.parcel}` : `Matter before the ${item.board}`);
+
+/**
+ * What names an item's own page and its heading. An address is shared by every
+ * matter at it, and "Town-wide" by every matter that has none, so the line also
+ * says which matter: its file number, or the start of its request.
+ */
+export function nameOf(item: Item): string {
+	const matter = (most: number) =>
+		cut(item.request.replace(/\.\s*$/, ""), most);
+	if (!item.address || item.address === "Town-wide") return matter(80);
+	const where = cut(item.address, 40);
+	return item.caseNumber
+		? `${where} (${item.caseNumber})`
+		: `${where}: ${matter(45)}`;
+}
