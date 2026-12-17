@@ -246,3 +246,22 @@ export function nameOf(item: Item): string {
 		? `${where} (${item.caseNumber})`
 		: `${where}: ${matter(45)}`;
 }
+
+/** Words that end a cut heading badly: "as an…" reads broken. */
+const LOOSE = /\s+(?:a|an|and|as|at|by|for|from|in|of|on|or|the|to|with)$/i;
+
+/**
+ * An item's heading. An address stays as it was (with its file number, if any);
+ * a matter without one is named by a short subject, since the town is already
+ * linked above the heading.
+ */
+export function headingOf(item: Item): string {
+	if (item.address && item.address !== "Town-wide")
+		return `${item.address}${item.caseNumber ? ` (${item.caseNumber})` : ""}, ${item.town}, CT`;
+	const line = item.request.replace(/\s+/g, " ").trim().replace(/\.$/, "");
+	if (line.length <= 45) return line;
+	let head = cut(line, 45).replace(/…$/, "");
+	while (LOOSE.test(head))
+		head = head.replace(LOOSE, "").replace(/[\s,;:.]+$/, "");
+	return `${head}…`;
+}

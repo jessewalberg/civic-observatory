@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { boardOf, Quote, reportLink, sourceName } from "@/components/items";
 import {
 	cut,
+	headingOf,
 	type Item,
 	KINDS,
 	longDate,
@@ -70,9 +71,7 @@ function ItemPage({ item }: { item: Item }) {
 				<a href={`/town/${item.townSlug}`}>{item.town}</a>
 				<span>{boardOf(item)}</span>
 			</p>
-			<h1>
-				{nameOf(item)}, {item.town}, CT
-			</h1>
+			<h1>{headingOf(item)}</h1>
 			<dl className="facts">
 				<Fact term="Matter">{item.request}</Fact>
 				<Fact term="Status">
