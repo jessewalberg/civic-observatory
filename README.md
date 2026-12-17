@@ -16,7 +16,7 @@ Municipal meeting discovery, source-backed summaries, subscriptions and alerts.
 | Billing | Stripe **test mode only** |
 | Summarization / mail | Existing OpenRouter model and Cloudflare Email Sending integrations; disabled by default |
 
-No production deployment, DNS route, remote data write, or provider deletion is performed by this change. Merging runs local verification, not deployment. The existing live installations remain untouched.
+**What civicobservatory.com runs.** Production is the development docket in [`stack/`](stack/README.md), not the app at this root. `.github/workflows/production.yml` releases it on a push to main that changes `stack/` or that workflow, and every such push is a merge Jesse approved on its release card. The first run moves civicobservatory.com from the old Convex app to the docket and gives the domain back if a check fails ([release runbook](stack/docs/runbooks/release.md)). Nothing deploys the app at this root: no workflow, DNS route, remote data write or provider deletion is performed for it, and its own live cutover needs a separate approval (below).
 
 ## Local development
 
