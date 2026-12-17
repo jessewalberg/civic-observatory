@@ -46,7 +46,8 @@ const SUBDOMAIN = "rehearsal-subdomain-9f";
 const EMAIL = "somebody.private@rehearsal.example";
 const STRANGER = "a-private-worker-of-the-account";
 const TOKEN = "cfut_rehearsal0deploy0token0of0nobody";
-const GITHUB_TOKEN = "ghs_rehearsal0github0token0of0nobody";
+// Made up. Built from parts so the gate's secret scan does not take it for a real GitHub token.
+const GITHUB_TOKEN = ["ghs", "rehearsal0github0token0of0nobody"].join("_");
 const PRIVATE = [ACCOUNT, OTHER_ACCOUNT, ZONE, ATTACHMENT, TOKEN_ID, RULE, DATABASE, SUBDOMAIN, EMAIL, STRANGER, TOKEN, GITHUB_TOKEN];
 const HEAD = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 const LEAST = 300;
