@@ -657,8 +657,16 @@ function workflowFacts() {
 	if (!job || Object.keys(workflow.jobs).length !== 1) throw new Error("check:release failed: production.yml has one job");
 	const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
 	check(
+		same(job.steps[0], {
+			name: "Only in jessewalberg/civic-observatory",
+			if: "github.repository != 'jessewalberg/civic-observatory'",
+			run: "exit 1",
+		}),
+		"production.yml: a fork's run stops at its first step, before any secret or deploy",
+	);
+	check(
 		same(workflow.on, { push: { branches: ["main"], paths: ["stack/**", ".github/workflows/production.yml"] } }) &&
-			job.if === "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'jessewalberg/civic-observatory'",
+			job.if === "github.event_name == 'push' && github.ref == 'refs/heads/main'",
 		"production.yml starts on a push to this repository's main that changes the docket, and on nothing else",
 	);
 	check(
@@ -687,6 +695,7 @@ function workflowFacts() {
 	const credentialed = job.steps.findIndex((step) => JSON.stringify(step).includes("secrets."));
 	check(
 		same(runs.slice(0, credentialed).filter((run) => run !== ""), [
+			"exit 1",
 			"bun install --frozen-lockfile",
 			"bun audit --prod --audit-level=high",
 			"bun run check",
@@ -1311,6 +1320,7 @@ async function rehearse(worker: BuiltWorker, items: number, job: Job, scenario: 
 	const value = (name: string): unknown => {
 		const [scope = "", key = "", kind, output = ""] = name.split(".");
 		if (scope === "secrets") return secrets[key] ?? "";
+		if (name === "github.repository") return "jessewalberg/civic-observatory";
 		if (name === "github.sha") return HEAD;
 		if (name === "github.token") return GITHUB_TOKEN;
 		if (scope === "steps" && kind === "outcome") return outcomes[key] ?? "";
