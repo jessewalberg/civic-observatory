@@ -12,7 +12,7 @@ if [ "$branch" = "main" ] || [ "$branch" = "master" ]; then
 fi
 
 work_dir="$repo_root"
-if [ -f "$repo_root/stack/package.json" ]; then
+if [ -f "$repo_root/stack/scripts/check-lint-suppressions.mjs" ]; then
   work_dir="$repo_root/stack"
 fi
 

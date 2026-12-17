@@ -4,11 +4,13 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import {
@@ -28,14 +30,18 @@ import {
 } from "./run-e2e-measured.mjs";
 
 describe("portfolio verification primitives (100% covered)", () => {
+	// /var/tmp where it exists (the HP keeps scratch off the /tmp RAM disk); the OS temp dir elsewhere (Windows `bot`).
+	const sandboxBase = existsSync("/var/tmp") ? "/var/tmp" : tmpdir();
 	let sandbox = "";
 
 	beforeEach(() => {
-		sandbox = mkdtempSync("/var/tmp/primitives-spec-");
+		sandbox = mkdtempSync(join(sandboxBase, "primitives-spec-"));
 	});
 
 	afterEach(() => {
-		rmSync(sandbox, { force: true, recursive: true });
+		// On Windows, Bun's rmSync("") empties the current directory (the repository); never call it unset.
+		if (sandbox) rmSync(sandbox, { force: true, recursive: true });
+		sandbox = "";
 	});
 
 	test("classifyVerifyMode, changedFilesSinceBase (--no-renames), and pre-push fail-closed verifier guard", () => {
@@ -297,5 +303,31 @@ describe("portfolio verification primitives (100% covered)", () => {
 		} finally {
 			await new Promise((resolve) => srv.close(resolve));
 		}
+	});
+
+	test("gate scripts key paths with / on every OS and never remove an unset sandbox", () => {
+		// Windows `bot`: relative() returns backslashes, which miss every ratchet entry and path rule (PR #94 review).
+		const scriptsDir = import.meta.dirname;
+		const files = [
+			...readdirSync(scriptsDir).map((name) => join(scriptsDir, name)),
+			...readdirSync(join(scriptsDir, "lib")).map((name) =>
+				join(scriptsDir, "lib", name),
+			),
+		].filter((file) => file.endsWith(".mjs") && !file.endsWith(".spec.mjs"));
+		const unnormalized = [];
+		for (const file of files) {
+			for (const line of readFileSync(file, "utf8").split("\n")) {
+				if (
+					/\brelative\(/.test(line) &&
+					!line.includes('.split(sep).join("/")')
+				) {
+					unnormalized.push(`${file}: ${line.trim()}`);
+				}
+			}
+		}
+		assert.deepEqual(unnormalized, []);
+		const self = readFileSync(join(scriptsDir, "primitives.spec.mjs"), "utf8");
+		assert.match(self, /if \(sandbox\) rmSync\(sandbox/);
+		assert.doesNotMatch(self, /mkdtempSync\("\/var\/tmp/);
 	});
 });

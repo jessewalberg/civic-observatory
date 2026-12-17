@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import ts from "typescript";
 import { walkSourceFiles } from "./lib/primitives.mjs";
 
@@ -204,7 +204,8 @@ const ratchet = existsSync(ratchetPath)
 const counts = {};
 const unratcheted = [];
 for (const full of walkSourceFiles(root)) {
-	const rel = relative(root, full);
+	// Ratchet keys and path rules use / on every OS (Windows `bot` would otherwise miss every entry).
+	const rel = relative(root, full).split(sep).join("/");
 	const hits = analyzeSourceFile(rel, readFileSync(full, "utf8"));
 	for (const hit of hits) {
 		const key = `${rel}::${hit.rule}`;
