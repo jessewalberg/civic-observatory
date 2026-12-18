@@ -4,40 +4,23 @@ import {
 	notFound,
 	redirect,
 } from "@tanstack/react-router";
-import {
-	ArrowLeft,
-	Bell,
-	BellOff,
-	Calendar,
-	Check,
-	ChevronDown,
-	ExternalLink,
-	FileText,
-	Filter,
-	Globe,
-	MapPin,
-	Users,
-	X,
-} from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
-import { useId, useState } from "react";
-import { CoverageReliabilityBadge } from "@/components/CoverageReliabilityBadge";
-import { MeetingCard, MeetingCardSkeleton } from "@/components/MeetingCard";
-import { SubscriptionModal } from "@/components/SubscriptionModal";
-import { Badge } from "@/components/ui/badge";
+import { ArrowLeft, FileText } from "lucide-react";
+import { motion } from "motion/react";
+import { MeetingEmptyState } from "@/components/explore/municipality/MeetingEmptyState";
+import { MeetingFilterBar } from "@/components/explore/municipality/MeetingFilterBar";
+import { MeetingList } from "@/components/explore/municipality/MeetingList";
+import { MeetingLoadingList } from "@/components/explore/municipality/MeetingLoadingList";
+import { MeetingResultCount } from "@/components/explore/municipality/MeetingResultCount";
+import { MunicipalityHeader } from "@/components/explore/municipality/MunicipalityHeader";
+import { MunicipalitySubscriptionModal } from "@/components/explore/municipality/MunicipalitySubscriptionModal";
+import { MEETING_SKELETON_KEYS } from "@/components/explore/municipality/municipalityDetailConstants";
+import { RecentSummariesSection } from "@/components/explore/municipality/RecentSummariesSection";
+import { useMunicipalityDetailData } from "@/components/explore/municipality/useMunicipalityDetailData";
+import { useMunicipalityDetailState } from "@/components/explore/municipality/useMunicipalityDetailState";
+import { MeetingCardSkeleton } from "@/components/MeetingCard";
 import { Button } from "@/components/ui/button";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiClient } from "@/lib/apiClient";
-import { useRead } from "@/lib/data";
-import { formatMeetingDate } from "@/lib/meetingDates";
-import { usePublicAuthState } from "@/lib/publicAuth";
 import { failDataLoader } from "@/lib/publicDataLoader";
 import { municipalityPath, publicIdentifier } from "@/lib/publicUrls";
 import {
@@ -46,6 +29,7 @@ import {
 	NOINDEX_ROBOTS,
 } from "@/lib/seo";
 import { api } from "../../../server/api";
+
 export const Route = createFileRoute("/explore/$municipalityId")({
 	component: MunicipalityDetailPage,
 	loader: async ({ params }) => {
@@ -145,115 +129,13 @@ export const Route = createFileRoute("/explore/$municipalityId")({
 		};
 	},
 });
-type MeetingType =
-	| "city_council"
-	| "school_board"
-	| "planning_commission"
-	| "zoning_board"
-	| "budget_committee"
-	| "other";
-const meetingTypeLabels: Record<MeetingType, string> = {
-	city_council: "City Council",
-	school_board: "School Board",
-	planning_commission: "Planning Commission",
-	zoning_board: "Zoning Board",
-	budget_committee: "Budget Committee",
-	other: "Other",
-};
-const MEETING_SKELETON_KEYS = [
-	"meeting-skeleton-1",
-	"meeting-skeleton-2",
-	"meeting-skeleton-3",
-	"meeting-skeleton-4",
-	"meeting-skeleton-5",
-];
 function MunicipalityDetailPage() {
 	const { municipalityId } = Route.useParams();
 	const loaderData = Route.useLoaderData();
-	const recentSummaries = loaderData.recentSummaries ?? [];
-	const publicAuth = usePublicAuthState();
-	const isAuthenticated = publicAuth.isAuthenticated;
-	const [meetingType, setMeetingType] = useState<string>("");
-	const [cursor, setCursor] = useState<string | null>(null);
-	const [showSubscribeModal, setShowSubscribeModal] = useState(false);
-	const recentSummariesHeadingId = useId();
-	// Fetch municipality details
-	const queriedMunicipality = useRead(
-		api.functions.municipalities.queries.getByIdentifier,
-		{ identifier: municipalityId },
-	);
-	const municipality =
-		queriedMunicipality === undefined
-			? loaderData.municipality
-			: queriedMunicipality;
-	const resolvedMunicipalityId = municipality?._id;
-	const user = publicAuth.user;
-	// Check if user is subscribed to this municipality
-	const existingSubscription = useRead(
-		api.functions.subscriptions.queries.getForMunicipality,
-		user && resolvedMunicipalityId
-			? {
-					municipalityId: resolvedMunicipalityId,
-				}
-			: "skip",
-	);
-	// Get subscription count for limit checking
-	const subscriptionCount = useRead(
-		api.functions.subscriptions.queries.countByUser,
-		user ? {} : "skip",
-	);
-	// Subscription limits by tier
-	const subscriptionLimit = user?.tier === "pro" ? Infinity : 5;
-	const canSubscribe =
-		!existingSubscription &&
-		(subscriptionCount?.total ?? 0) < subscriptionLimit;
-	// Fetch meeting types available for this municipality
-	const meetingTypes = useRead(
-		api.functions.meetings.queries.getMeetingTypes,
-		resolvedMunicipalityId
-			? { municipalityId: resolvedMunicipalityId }
-			: "skip",
-	);
-	// Fetch meetings with filters and pagination
-	const meetingsData = useRead(
-		api.functions.meetings.queries.listByMunicipality,
-		resolvedMunicipalityId
-			? {
-					municipalityId: resolvedMunicipalityId,
-					meetingType:
-						meetingType && meetingType !== "all"
-							? (meetingType as MeetingType)
-							: undefined,
-					limit: 10,
-					cursor: cursor ?? undefined,
-				}
-			: "skip",
-	);
-	// Fetch meeting count
-	const meetingCount = useRead(
-		api.functions.meetings.queries.countByMunicipality,
-		resolvedMunicipalityId
-			? { municipalityId: resolvedMunicipalityId }
-			: "skip",
-	);
-	const isLoading = municipality === undefined;
-	const hasActiveFilters = meetingType && meetingType !== "all";
-	const municipalityCoverageBadge =
-		meetingsData?.municipalityCoverageBadge ?? municipality?.coverageBadge;
-	const clearFilters = () => {
-		setMeetingType("");
-		setCursor(null);
-	};
-	const loadMore = () => {
-		if (meetingsData?.nextCursor) {
-			setCursor(meetingsData.nextCursor);
-		}
-	};
-	// Handle filter change - reset cursor
-	const handleTypeChange = (value: string) => {
-		setMeetingType(value);
-		setCursor(null);
-	};
+	const v0 = useMunicipalityDetailState({ municipalityId, loaderData });
+	const v1 = useMunicipalityDetailData(v0);
+	const view = { ...v0, ...v1 };
+	const { recentSummaries, municipality, user, meetingsData, isLoading } = view;
 	if (isLoading) {
 		return <MunicipalityDetailSkeleton />;
 	}
@@ -263,317 +145,39 @@ function MunicipalityDetailPage() {
 	return (
 		<div className="min-h-screen bg-background">
 			{/* Header */}
-			<div className="border-b border-border bg-surface/50">
-				<div className="container mx-auto px-4 py-8">
-					{/* Back link */}
-					<Link
-						to="/explore"
-						className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors mb-6"
-					>
-						<ArrowLeft className="h-4 w-4" />
-						Back to Explore
-					</Link>
+			<MunicipalityHeader view={view} municipality={municipality} />
 
-					<motion.div
-						initial={{ opacity: 0, y: 20 }}
-						animate={{ opacity: 1, y: 0 }}
-						transition={{ duration: 0.4 }}
-					>
-						{/* Title row */}
-						<div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4 mb-4">
-							<div>
-								<div className="flex items-center gap-3 mb-2">
-									<h1 className="font-display text-3xl md:text-4xl font-bold text-foreground">
-										{municipality.name}
-									</h1>
-									{municipality.coverageBadge ? (
-										<CoverageReliabilityBadge
-											badge={municipality.coverageBadge}
-											showLastChecked
-										/>
-									) : municipality.isVerified ? (
-										<Badge variant="secondary">Verified</Badge>
-									) : null}
-								</div>
-								<div className="flex flex-wrap items-center gap-4 text-muted-foreground">
-									<div className="flex items-center gap-1.5">
-										<MapPin className="h-4 w-4" />
-										<span>
-											{municipality.county
-												? `${municipality.county}, ${municipality.state}`
-												: municipality.state}
-										</span>
-									</div>
-									{municipality.population && (
-										<div className="flex items-center gap-1.5">
-											<Users className="h-4 w-4" />
-											<span>
-												{municipality.population.toLocaleString()} residents
-											</span>
-										</div>
-									)}
-									{meetingCount !== undefined && (
-										<div className="flex items-center gap-1.5">
-											<FileText className="h-4 w-4" />
-											<span>{meetingCount} meetings</span>
-										</div>
-									)}
-								</div>
-							</div>
-
-							{/* Actions */}
-							<div className="flex items-center gap-2">
-								{municipality.websiteUrl && (
-									<a
-										href={municipality.websiteUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-									>
-										<Button variant="outline" size="sm">
-											<Globe className="h-4 w-4 mr-2" />
-											Website
-											<ExternalLink className="h-3 w-3 ml-1" />
-										</Button>
-									</a>
-								)}
-								{publicAuth.isLoading ? (
-									<Button size="sm" disabled>
-										Loading
-									</Button>
-								) : !isAuthenticated ? (
-									// Not logged in - show sign in button
-									<a href="/sign-in">
-										<Button size="sm">
-											<Bell className="h-4 w-4 mr-2" />
-											Sign in to Subscribe
-										</Button>
-									</a>
-								) : existingSubscription ? (
-									// Already subscribed - show subscribed badge with edit option
-									<Button
-										size="sm"
-										variant="outline"
-										onClick={() => setShowSubscribeModal(true)}
-										className="border-primary/50 text-primary hover:bg-primary/10"
-									>
-										<Check className="h-4 w-4 mr-2" />
-										Subscribed
-									</Button>
-								) : canSubscribe ? (
-									// Can subscribe - show subscribe button
-									<Button size="sm" onClick={() => setShowSubscribeModal(true)}>
-										<Bell className="h-4 w-4 mr-2" />
-										Subscribe
-									</Button>
-								) : (
-									// At limit - show upgrade prompt
-									<a href="/pricing">
-										<Button size="sm" variant="outline">
-											<BellOff className="h-4 w-4 mr-2" />
-											Upgrade for More
-										</Button>
-									</a>
-								)}
-							</div>
-						</div>
-					</motion.div>
-				</div>
-			</div>
-
-			{recentSummaries.length > 0 && (
-				<section
-					aria-labelledby={recentSummariesHeadingId}
-					className="border-b border-border bg-surface/30"
-				>
-					<div className="container mx-auto px-4 py-8">
-						<h2
-							id={recentSummariesHeadingId}
-							className="font-display text-2xl font-semibold text-foreground mb-4"
-						>
-							Recent summaries
-						</h2>
-						<ul className="space-y-4">
-							{recentSummaries.map((meeting) => (
-								<li key={meeting._id}>
-									<Link
-										to="/meeting/$meetingId"
-										params={{
-											meetingId: publicIdentifier(meeting),
-										}}
-										className="block rounded-lg border border-border bg-card p-4 hover:border-primary/40 transition-colors"
-									>
-										<div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
-											<h3 className="font-medium text-foreground">
-												{meeting.title}
-											</h3>
-											<time
-												dateTime={new Date(meeting.meetingDate).toISOString()}
-												className="text-sm text-muted-foreground shrink-0"
-											>
-												{formatMeetingDate(meeting.meetingDate)}
-											</time>
-										</div>
-									</Link>
-								</li>
-							))}
-						</ul>
-					</div>
-				</section>
-			)}
+			{recentSummaries.length > 0 && <RecentSummariesSection view={view} />}
 
 			{/* Filters */}
-			<div className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-				<div className="container mx-auto px-4 py-4">
-					<div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-						<div className="flex items-center gap-2 text-sm text-muted-foreground">
-							<Filter className="h-4 w-4" />
-							<span>Filter meetings:</span>
-						</div>
-
-						{/* Meeting Type Filter */}
-						<Select
-							value={meetingType || "all"}
-							onValueChange={handleTypeChange}
-						>
-							<SelectTrigger className="w-full sm:w-[200px]">
-								<SelectValue placeholder="All Types" />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="all">All Types</SelectItem>
-								{(meetingTypes ?? []).map((type) => (
-									<SelectItem key={type} value={type}>
-										{meetingTypeLabels[type as MeetingType] ?? type}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-
-						{/* Clear Filters */}
-						<AnimatePresence>
-							{hasActiveFilters && (
-								<motion.div
-									initial={{ opacity: 0, scale: 0.9 }}
-									animate={{ opacity: 1, scale: 1 }}
-									exit={{ opacity: 0, scale: 0.9 }}
-								>
-									<Button variant="ghost" size="sm" onClick={clearFilters}>
-										<X className="h-4 w-4 mr-1" />
-										Clear
-									</Button>
-								</motion.div>
-							)}
-						</AnimatePresence>
-					</div>
-				</div>
-			</div>
+			<MeetingFilterBar view={view} />
 
 			{/* Meeting List */}
 			<div className="container mx-auto px-4 py-8">
 				{/* Results count */}
 				{meetingsData && (
-					<motion.p
-						initial={{ opacity: 0 }}
-						animate={{ opacity: 1 }}
-						className="text-sm text-muted-foreground mb-6"
-					>
-						Showing{" "}
-						{meetingsData.meetings.length === meetingsData.totalCount
-							? meetingsData.totalCount
-							: `${meetingsData.meetings.length} of ${meetingsData.totalCount}`}{" "}
-						meetings
-						{hasActiveFilters && " (filtered)"}
-					</motion.p>
+					<MeetingResultCount view={view} meetingsData={meetingsData} />
 				)}
 
 				{/* Loading State */}
-				{meetingsData === undefined && (
-					<div className="space-y-4">
-						{MEETING_SKELETON_KEYS.map((key) => (
-							<MeetingCardSkeleton key={key} />
-						))}
-					</div>
-				)}
+				{meetingsData === undefined && <MeetingLoadingList />}
 
 				{/* Empty State */}
 				{meetingsData && meetingsData.meetings.length === 0 && (
-					<motion.div
-						initial={{ opacity: 0, y: 20 }}
-						animate={{ opacity: 1, y: 0 }}
-						className="flex flex-col items-center justify-center py-16 text-center"
-					>
-						<div className="rounded-full bg-muted p-4 mb-4">
-							<Calendar className="h-8 w-8 text-muted-foreground" />
-						</div>
-						<h3 className="font-display text-xl font-semibold text-foreground mb-2">
-							No meetings found
-						</h3>
-						<p className="text-muted-foreground max-w-md mb-6">
-							{hasActiveFilters
-								? "No meetings match your current filters. Try adjusting them."
-								: "No meetings have been recorded for this municipality yet."}
-						</p>
-						{hasActiveFilters && (
-							<Button variant="outline" onClick={clearFilters}>
-								Clear filters
-							</Button>
-						)}
-					</motion.div>
+					<MeetingEmptyState view={view} />
 				)}
 
 				{/* Meeting List */}
 				{meetingsData && meetingsData.meetings.length > 0 && (
-					<motion.div
-						initial={{ opacity: 0 }}
-						animate={{ opacity: 1 }}
-						transition={{ delay: 0.1 }}
-						className="space-y-4"
-					>
-						{meetingsData.meetings.map((meeting, index) => (
-							<motion.div
-								key={meeting._id}
-								initial={{ opacity: 0, y: 20 }}
-								animate={{ opacity: 1, y: 0 }}
-								transition={{ delay: index * 0.05, duration: 0.3 }}
-							>
-								<MeetingCard
-									id={meeting._id}
-									slug={meeting.slug}
-									title={meeting.title}
-									meetingDate={meeting.meetingDate}
-									meetingType={meeting.meetingType}
-									status={meeting.status}
-									topics={meeting.summary?.topics}
-									summaryPreview={meeting.summary?.executiveSummary}
-									coverageBadge={municipalityCoverageBadge}
-								/>
-							</motion.div>
-						))}
-
-						{/* Load More Button */}
-						{meetingsData.hasMore && (
-							<motion.div
-								initial={{ opacity: 0 }}
-								animate={{ opacity: 1 }}
-								className="flex justify-center pt-4"
-							>
-								<Button variant="outline" onClick={loadMore} className="gap-2">
-									<ChevronDown className="h-4 w-4" />
-									Load More Meetings
-								</Button>
-							</motion.div>
-						)}
-					</motion.div>
+					<MeetingList view={view} meetingsData={meetingsData} />
 				)}
 			</div>
 
 			{/* Subscription Modal */}
 			{user && municipality && (
-				<SubscriptionModal
-					open={showSubscribeModal}
-					onOpenChange={setShowSubscribeModal}
-					municipalityId={municipality._id}
-					municipalityName={municipality.name}
-					existingSubscription={existingSubscription ?? null}
+				<MunicipalitySubscriptionModal
+					view={view}
+					municipality={municipality}
 				/>
 			)}
 		</div>

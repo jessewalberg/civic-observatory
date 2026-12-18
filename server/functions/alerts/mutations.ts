@@ -10,6 +10,7 @@ import {
 	type SubscriptionAlertKind,
 	type SubscriptionMatchSkipReason,
 } from "../subscriptions/matching";
+import { hasExistingAlertFor } from "./generateAlertsHelpers";
 // ═══════════════════════════════════════════════════════════════
 // GENERATE ALERTS - Create pending alert candidates for matching subscriptions
 // Called after a summary is created
@@ -63,38 +64,22 @@ export const generateAlerts = privateWrite({
 		}
 		for (const subscription of subscriptions) {
 			try {
-				const [user, existing] = await Promise.all([
+				const [user, hasExistingAlert] = await Promise.all([
 					ctx.data.find(subscription.userId),
-					ctx.data
-						.select("alerts")
-						.orderBy(["subscriptionId", "summaryId", "_creationTime", "_id"])
-						.where("subscriptionId", "=", subscription._id)
-						.where("summaryId", "=", args.summaryId)
-						.one(),
+					hasExistingAlertFor(ctx, {
+						subscription,
+						summaryId: args.summaryId,
+						meetingId: args.meetingId,
+						alertKind,
+					}),
 				]);
-				const existingAgendaPreview =
-					alertKind === "agenda_preview"
-						? await ctx.data
-								.select("alerts")
-								.orderBy([
-									"subscriptionId",
-									"meetingId",
-									"kind",
-									"_creationTime",
-									"_id",
-								])
-								.where("subscriptionId", "=", subscription._id)
-								.where("meetingId", "=", args.meetingId)
-								.where("kind", "=", alertKind)
-								.one()
-						: null;
 				const match = evaluateSubscriptionSummaryMatch({
 					subscription,
 					user,
 					meeting,
 					summary,
 					alertKind,
-					hasExistingAlert: Boolean(existing || existingAgendaPreview),
+					hasExistingAlert,
 				});
 				if (!match.matches) {
 					recordSkip(match.reason);

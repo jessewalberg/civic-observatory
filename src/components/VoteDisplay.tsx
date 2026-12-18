@@ -1,3 +1,5 @@
+import { VoteBar } from "@/components/voteDisplay/VoteBar";
+import { VoteCounts } from "@/components/voteDisplay/VoteCounts";
 import { cn } from "@/lib/utils";
 
 interface VoteDisplayProps {
@@ -54,70 +56,21 @@ export function VoteDisplay({
 			)}
 
 			{/* Vote bar */}
-			<div
-				className={cn(
-					"flex w-full overflow-hidden rounded-full bg-muted",
-					heightClass,
-				)}
-			>
-				{yeaPercent > 0 && (
-					<div
-						className="bg-emerald-500 transition-all duration-300"
-						style={{ width: `${yeaPercent}%` }}
-						title={`Yea: ${yea}`}
-					/>
-				)}
-				{nayPercent > 0 && (
-					<div
-						className="bg-red-500 transition-all duration-300"
-						style={{ width: `${nayPercent}%` }}
-						title={`Nay: ${nay}`}
-					/>
-				)}
-				{abstainPercent > 0 && (
-					<div
-						className="bg-amber-500 transition-all duration-300"
-						style={{ width: `${abstainPercent}%` }}
-						title={`Abstain: ${abstain}`}
-					/>
-				)}
-				{absentPercent > 0 && (
-					<div
-						className="bg-muted-foreground/30 transition-all duration-300"
-						style={{ width: `${absentPercent}%` }}
-						title={`Absent: ${absent}`}
-					/>
-				)}
-			</div>
+			<VoteBar
+				heightClass={heightClass}
+				counts={{ yea, nay, abstain, absent }}
+				percents={{ yeaPercent, nayPercent, abstainPercent, absentPercent }}
+			/>
 
 			{/* Vote counts */}
 			{showCounts && (
-				<div className={cn("flex flex-wrap gap-4", textClass)}>
-					<div className="flex items-center gap-1.5">
-						<span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-						<span className="text-muted-foreground">Yea:</span>
-						<span className="font-medium">{yea}</span>
-					</div>
-					<div className="flex items-center gap-1.5">
-						<span className="h-2.5 w-2.5 rounded-full bg-red-500" />
-						<span className="text-muted-foreground">Nay:</span>
-						<span className="font-medium">{nay}</span>
-					</div>
-					{abstain > 0 && (
-						<div className="flex items-center gap-1.5">
-							<span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
-							<span className="text-muted-foreground">Abstain:</span>
-							<span className="font-medium">{abstain}</span>
-						</div>
-					)}
-					{absent > 0 && (
-						<div className="flex items-center gap-1.5">
-							<span className="h-2.5 w-2.5 rounded-full bg-muted-foreground/30" />
-							<span className="text-muted-foreground">Absent:</span>
-							<span className="font-medium">{absent}</span>
-						</div>
-					)}
-				</div>
+				<VoteCounts
+					textClass={textClass}
+					yea={yea}
+					nay={nay}
+					abstain={abstain}
+					absent={absent}
+				/>
 			)}
 		</div>
 	);

@@ -33,6 +33,42 @@ export type SubscriptionMatchResult =
 			matches: false;
 			reason: SubscriptionMatchSkipReason;
 	  };
+function eligibilitySkipReason({
+	subscription,
+	user,
+	meeting,
+	alertKind,
+	hasExistingAlert,
+}: {
+	subscription: Doc<"subscriptions">;
+	user: Doc<"users"> | null;
+	meeting: Doc<"meetings">;
+	alertKind: SubscriptionAlertKind;
+	hasExistingAlert: boolean;
+}): SubscriptionMatchSkipReason | null {
+	if (!subscription.isActive) {
+		return "inactive";
+	}
+	if (!user) {
+		return "missing_user";
+	}
+	if (subscription.municipalityId !== meeting.municipalityId) {
+		return "municipality";
+	}
+	if (hasExistingAlert) {
+		return "duplicate";
+	}
+	if (subscription.alertFrequency === "immediate" && user.tier !== "pro") {
+		return "tier";
+	}
+	if (
+		alertKind === "agenda_preview" &&
+		subscription.agendaAlertsEnabled !== true
+	) {
+		return "agenda_preference";
+	}
+	return null;
+}
 export function evaluateSubscriptionSummaryMatch({
 	subscription,
 	user,
@@ -48,26 +84,15 @@ export function evaluateSubscriptionSummaryMatch({
 	alertKind?: SubscriptionAlertKind;
 	hasExistingAlert?: boolean;
 }): SubscriptionMatchResult {
-	if (!subscription.isActive) {
-		return { matches: false, reason: "inactive" };
-	}
-	if (!user) {
-		return { matches: false, reason: "missing_user" };
-	}
-	if (subscription.municipalityId !== meeting.municipalityId) {
-		return { matches: false, reason: "municipality" };
-	}
-	if (hasExistingAlert) {
-		return { matches: false, reason: "duplicate" };
-	}
-	if (subscription.alertFrequency === "immediate" && user.tier !== "pro") {
-		return { matches: false, reason: "tier" };
-	}
-	if (
-		alertKind === "agenda_preview" &&
-		subscription.agendaAlertsEnabled !== true
-	) {
-		return { matches: false, reason: "agenda_preference" };
+	const skipReason = eligibilitySkipReason({
+		subscription,
+		user,
+		meeting,
+		alertKind,
+		hasExistingAlert,
+	});
+	if (skipReason) {
+		return { matches: false, reason: skipReason };
 	}
 	if (
 		subscription.meetingTypes &&

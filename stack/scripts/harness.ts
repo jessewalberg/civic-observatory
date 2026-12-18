@@ -173,31 +173,12 @@ export interface Document {
 	headings: number;
 }
 
-export async function read(
-	worker: Pick<BuiltWorker, "send">,
-	path: string,
-	init?: RequestInit,
-): Promise<Document> {
-	const response = await worker.send(path, init);
-	const html = await response.text();
-	const document: Document = {
-		status: response.status,
-		headers: response.headers,
-		html,
-		title: "",
-		meta: new Map(),
-		canonical: [],
-		references: [],
-		ids: new Set(),
-		main: "",
-		quotes: [],
-		entries: [],
-		scripts: "",
-		headings: 0,
-	};
-	let hidden = 0;
-	let inMain = 0;
-	await new HTMLRewriter()
+/** Registers what a page names: title, meta, links, ids, headings, quotes. */
+function onDocumentParts(
+	rewriter: HTMLRewriter,
+	document: Document,
+): HTMLRewriter {
+	return rewriter
 		.on("title", {
 			text(chunk) {
 				document.title += chunk.text;
@@ -252,20 +233,29 @@ export async function read(
 			text(chunk) {
 				document.scripts += chunk.text;
 			},
-		})
+		});
+}
+
+/** Registers the <main> text, leaving out scripts, styles and noscript. */
+function onVisibleText(
+	rewriter: HTMLRewriter,
+	document: Document,
+	depth: { hidden: number; inMain: number },
+): HTMLRewriter {
+	return rewriter
 		.on("script, style, noscript", {
 			element(element) {
-				hidden += 1;
+				depth.hidden += 1;
 				element.onEndTag(() => {
-					hidden -= 1;
+					depth.hidden -= 1;
 				});
 			},
 		})
 		.on("main", {
 			element(element) {
-				inMain += 1;
+				depth.inMain += 1;
 				element.onEndTag(() => {
-					inMain -= 1;
+					depth.inMain -= 1;
 				});
 			},
 		})
@@ -274,16 +264,46 @@ export async function read(
 			{
 				element(element) {
 					element.onEndTag(() => {
-						if (inMain > 0) document.main += " ";
+						if (depth.inMain > 0) document.main += " ";
 					});
 				},
 			},
 		)
 		.on("main *", {
 			text(chunk) {
-				if (hidden === 0 && inMain > 0) document.main += chunk.text;
+				if (depth.hidden === 0 && depth.inMain > 0) document.main += chunk.text;
 			},
-		})
+		});
+}
+
+export async function read(
+	worker: Pick<BuiltWorker, "send">,
+	path: string,
+	init?: RequestInit,
+): Promise<Document> {
+	const response = await worker.send(path, init);
+	const html = await response.text();
+	const document: Document = {
+		status: response.status,
+		headers: response.headers,
+		html,
+		title: "",
+		meta: new Map(),
+		canonical: [],
+		references: [],
+		ids: new Set(),
+		main: "",
+		quotes: [],
+		entries: [],
+		scripts: "",
+		headings: 0,
+	};
+	const depth = { hidden: 0, inMain: 0 };
+	await onVisibleText(
+		onDocumentParts(new HTMLRewriter(), document),
+		document,
+		depth,
+	)
 		.transform(new Response(html))
 		.text();
 	document.title = tidy(decode(document.title));

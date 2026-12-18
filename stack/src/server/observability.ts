@@ -138,6 +138,123 @@ function requestResponse(response: Response, scope: Scope, requestId: string) {
 	return new Response(response.body, { status, headers });
 }
 
+type Severity = "ERROR" | "INFO";
+
+/** D1 usage for one request; only bounded numbers from result.meta. */
+function databaseMeter() {
+	const database = { duration: 0, rows_read: 0, rows_written: 0 };
+	let used = false;
+	return {
+		database,
+		used: () => used,
+		add: (meta: Parameters<BoundaryContext["database"]>[0]) => {
+			used = true;
+			database.duration = bounded(
+				database.duration + bounded(meta.duration, 86_400_000),
+				86_400_000,
+			);
+			database.rows_read = bounded(
+				database.rows_read + bounded(meta.rows_read, 1_000_000_000),
+				1_000_000_000,
+			);
+			database.rows_written = bounded(
+				database.rows_written + bounded(meta.rows_written, 1_000_000_000),
+				1_000_000_000,
+			);
+		},
+	};
+}
+
+interface RequestFacts {
+	request: Request;
+	route: Route;
+	scope: Scope;
+	started: number;
+	requestId: string;
+	meter: ReturnType<typeof databaseMeter>;
+	errorTag: ErrorTag | undefined;
+	status: number;
+}
+
+const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+function buildRecord(facts: RequestFacts) {
+	const { request, scope, started, requestId, meter, errorTag, status } = facts;
+	const environment = /^(local|preview|production)$/.test(env.APP_ENV)
+		? env.APP_ENV
+		: "unknown";
+	const release = /^[a-f0-9]{7,40}$/.test(commitSha) ? commitSha : "unknown";
+	const severity: Severity = status >= 500 ? "ERROR" : "INFO";
+	const named = scope.route ?? facts.route;
+	const kind =
+		named === "ssr" && status === 200 && URL.canParse(request.url)
+			? (pageKind(new URL(request.url)) ?? "")
+			: "";
+	const caller = callerClass(request.headers.get("user-agent"));
+	const referrer = referrerBucket(request.headers.get("referer"), SITE_HOST);
+	return {
+		// Built from allowlisted values only; Workers Issues groups by this.
+		message: `${named} ${errorTag ?? status}`,
+		timestamp: new Date().toISOString(),
+		severity,
+		app: "civic-observatory-docket",
+		environment,
+		release,
+		requestId,
+		route: named,
+		method: METHODS.includes(request.method) ? request.method : "OTHER",
+		status,
+		elapsedMs: bounded(performance.now() - started, 86_400_000),
+		pageKind: kind,
+		callerClass: caller,
+		referrerBucket: referrer,
+		...(errorTag ? { errorTag } : {}),
+		...(meter.used() ? { database: meter.database } : {}),
+	};
+}
+
+function emitRecord(
+	record: ReturnType<typeof buildRecord>,
+	database: ReturnType<typeof databaseMeter>["database"],
+) {
+	// Logging is best effort: a broken sink cannot change an answer.
+	try {
+		writeLine(JSON.stringify(record), record.severity);
+	} catch {
+		// Never fall back to raw errors or another sink.
+	}
+	// The same record in Workers Analytics Engine, at fixed positions: index
+	// route; blobs environment, release, route, method, error tag, severity,
+	// request ID, page kind, caller class, referrer bucket; doubles status,
+	// elapsed ms, D1 ms, rows read, rows written.
+	try {
+		env.REQUEST_RECORDS?.writeDataPoint({
+			indexes: [record.route],
+			blobs: [
+				record.environment,
+				record.release,
+				record.route,
+				record.method,
+				record.errorTag ?? "",
+				record.severity,
+				record.requestId,
+				record.pageKind,
+				record.callerClass,
+				record.referrerBucket,
+			],
+			doubles: [
+				record.status,
+				record.elapsedMs,
+				database.duration,
+				database.rows_read,
+				database.rows_written,
+			],
+		});
+	} catch {
+		// Best effort, like the console record.
+	}
+}
+
 /**
  * One HTTP boundary and one record per request. A boundary nested inside
  * another (a server route under the Worker entry) only maps its own typed
@@ -157,109 +274,23 @@ export async function serve<E>(
 	}
 	const requestId = crypto.randomUUID();
 	const started = performance.now();
-	const database = { duration: 0, rows_read: 0, rows_written: 0 };
-	let hasDatabase = false;
-	const scope: Scope = {
-		context: {
-			database: (meta) => {
-				hasDatabase = true;
-				database.duration = bounded(
-					database.duration + bounded(meta.duration, 86_400_000),
-					86_400_000,
-				);
-				database.rows_read = bounded(
-					database.rows_read + bounded(meta.rows_read, 1_000_000_000),
-					1_000_000_000,
-				);
-				database.rows_written = bounded(
-					database.rows_written + bounded(meta.rows_written, 1_000_000_000),
-					1_000_000_000,
-				);
-			},
-		},
-	};
+	const meter = databaseMeter();
+	const scope: Scope = { context: { database: meter.add } };
 	const settled = await scopes.run(scope, () => settle(request, handle));
 	const response = settled.response;
 	const errorTag = scope.errorTag ?? settled.errorTag;
 	const result = requestResponse(response, scope, requestId);
-	const { status } = result;
-	const environment = /^(local|preview|production)$/.test(env.APP_ENV)
-		? env.APP_ENV
-		: "unknown";
-	const release = /^[a-f0-9]{7,40}$/.test(commitSha) ? commitSha : "unknown";
-	const severity = status >= 500 ? "ERROR" : "INFO";
-	const named = scope.route ?? route;
-	const kind =
-		named === "ssr" && status === 200 && URL.canParse(request.url)
-			? (pageKind(new URL(request.url)) ?? "")
-			: "";
-	const caller = callerClass(request.headers.get("user-agent"));
-	const referrer = referrerBucket(request.headers.get("referer"), SITE_HOST);
-	const record = {
-		// Built from allowlisted values only; Workers Issues groups by this.
-		message: `${named} ${errorTag ?? status}`,
-		timestamp: new Date().toISOString(),
-		severity,
-		app: "civic-observatory-docket",
-		environment,
-		release,
+	const record = buildRecord({
+		request,
+		route,
+		scope,
+		started,
 		requestId,
-		route: named,
-		method: [
-			"GET",
-			"HEAD",
-			"POST",
-			"PUT",
-			"PATCH",
-			"DELETE",
-			"OPTIONS",
-		].includes(request.method)
-			? request.method
-			: "OTHER",
-		status,
-		elapsedMs: bounded(performance.now() - started, 86_400_000),
-		pageKind: kind,
-		callerClass: caller,
-		referrerBucket: referrer,
-		...(errorTag ? { errorTag } : {}),
-		...(hasDatabase ? { database } : {}),
-	};
-	if (environment === "local") return result;
-	// Logging is best effort: a broken sink cannot change an answer.
-	try {
-		writeLine(JSON.stringify(record), severity);
-	} catch {
-		// Never fall back to raw errors or another sink.
-	}
-	// The same record in Workers Analytics Engine, at fixed positions: index
-	// route; blobs environment, release, route, method, error tag, severity,
-	// request ID, page kind, caller class, referrer bucket; doubles status,
-	// elapsed ms, D1 ms, rows read, rows written.
-	try {
-		env.REQUEST_RECORDS?.writeDataPoint({
-			indexes: [named],
-			blobs: [
-				environment,
-				release,
-				named,
-				record.method,
-				errorTag ?? "",
-				severity,
-				requestId,
-				kind,
-				caller,
-				referrer,
-			],
-			doubles: [
-				status,
-				record.elapsedMs,
-				database.duration,
-				database.rows_read,
-				database.rows_written,
-			],
-		});
-	} catch {
-		// Best effort, like the console record.
-	}
+		meter,
+		errorTag,
+		status: result.status,
+	});
+	if (record.environment === "local") return result;
+	emitRecord(record, meter.database);
 	return result;
 }

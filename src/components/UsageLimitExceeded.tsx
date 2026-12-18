@@ -1,8 +1,9 @@
-import { Link } from "@tanstack/react-router";
-import { AlertCircle, ArrowRight, Clock, Sparkles } from "lucide-react";
+import { AlertCircle, Clock } from "lucide-react";
 import { motion } from "motion/react";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ProBenefits } from "@/components/usageLimit/ProBenefits";
+import { UsageLimitActions } from "@/components/usageLimit/UsageLimitActions";
+import { formatResetTime } from "@/components/usageLimit/usageLimitFormat";
 
 interface UsageLimitExceededProps {
 	title: string;
@@ -35,22 +36,6 @@ export function UsageLimitExceeded({
 	signInUrl,
 }: UsageLimitExceededProps) {
 	const actionLabel = actionLabels[action] || action;
-	const isAnonymous = tier === "anonymous";
-	const isFree = tier === "free";
-	const formatResetTime = (timestamp: number) => {
-		const date = new Date(timestamp);
-		const now = new Date();
-		const diffMs = timestamp - now.getTime();
-		const diffHours = Math.ceil(diffMs / (1000 * 60 * 60));
-		const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-		if (diffHours < 24) {
-			return `in ${diffHours} hour${diffHours !== 1 ? "s" : ""}`;
-		}
-		if (diffDays < 7) {
-			return `in ${diffDays} day${diffDays !== 1 ? "s" : ""}`;
-		}
-		return `on ${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
-	};
 	return (
 		<div className="min-h-screen bg-background flex items-center justify-center p-4">
 			<motion.div
@@ -101,95 +86,14 @@ export function UsageLimitExceeded({
 					</div>
 
 					{/* Actions */}
-					<div className="space-y-3">
-						{isAnonymous ? (
-							<>
-								<p className="text-sm text-center text-muted-foreground mb-4">
-									Sign in to get{" "}
-									<span className="text-foreground font-medium">
-										50 free views per day
-									</span>
-									, or upgrade to Pro for unlimited access.
-								</p>
-								<a href={signInUrl} className="block">
-									<Button className="w-full" size="lg">
-										Sign In for More Views
-										<ArrowRight className="ml-2 h-4 w-4" />
-									</Button>
-								</a>
-								<Link to="/pricing">
-									<Button variant="outline" className="w-full" size="lg">
-										<Sparkles className="mr-2 h-4 w-4" />
-										View Pro Plan
-									</Button>
-								</Link>
-							</>
-						) : isFree ? (
-							<>
-								<p className="text-sm text-center text-muted-foreground mb-4">
-									Upgrade to Pro for{" "}
-									<span className="text-foreground font-medium">
-										unlimited {actionLabel}
-									</span>{" "}
-									and more features.
-								</p>
-								<Link to="/pricing">
-									<Button className="w-full" size="lg">
-										<Sparkles className="mr-2 h-4 w-4" />
-										Upgrade to Pro - $15/mo
-									</Button>
-								</Link>
-								<Link to="/explore">
-									<Button variant="outline" className="w-full" size="lg">
-										Back to Explore
-									</Button>
-								</Link>
-							</>
-						) : (
-							<>
-								<p className="text-sm text-center text-muted-foreground mb-4">
-									You've reached your plan limit. Contact support if you need
-									higher limits.
-								</p>
-								<Link to="/explore">
-									<Button variant="outline" className="w-full" size="lg">
-										Back to Explore
-									</Button>
-								</Link>
-							</>
-						)}
-					</div>
+					<UsageLimitActions
+						tier={tier}
+						actionLabel={actionLabel}
+						signInUrl={signInUrl}
+					/>
 
 					{/* Pro Benefits (for non-pro users) */}
-					{tier !== "pro" && (
-						<div className="mt-8 pt-6 border-t border-border">
-							<h3 className="text-sm font-medium text-foreground mb-3 text-center">
-								Pro Plan Benefits
-							</h3>
-							<ul className="space-y-2 text-sm text-muted-foreground">
-								<li className="flex items-center gap-2">
-									<span className="h-1.5 w-1.5 rounded-full bg-primary" />
-									Unlimited summary views
-								</li>
-								<li className="flex items-center gap-2">
-									<span className="h-1.5 w-1.5 rounded-full bg-primary" />
-									20 meeting uploads per month
-								</li>
-								<li className="flex items-center gap-2">
-									<span className="h-1.5 w-1.5 rounded-full bg-primary" />
-									Immediate email alerts
-								</li>
-								<li className="flex items-center gap-2">
-									<span className="h-1.5 w-1.5 rounded-full bg-primary" />
-									Unlimited subscriptions
-								</li>
-								<li className="flex items-center gap-2">
-									<span className="h-1.5 w-1.5 rounded-full bg-primary" />
-									API access
-								</li>
-							</ul>
-						</div>
-					)}
+					{tier !== "pro" && <ProBenefits />}
 				</Card>
 			</motion.div>
 		</div>
