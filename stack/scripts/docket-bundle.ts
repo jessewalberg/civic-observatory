@@ -11,7 +11,27 @@ import {
 	STATUSES,
 	slugOf,
 } from "../src/lib/docket";
-import type { Rows, Statement, Value } from "./local-d1";
+import {
+	boolean,
+	count,
+	date,
+	field,
+	instant,
+	maybe,
+	oneOf,
+	orNull,
+	type Shape,
+	string,
+	url,
+} from "./docket-checks";
+import {
+	boardRows,
+	inserts,
+	itemRows,
+	meetingRows,
+	townRows,
+} from "./docket-rows";
+import type { Rows, Statement } from "./local-d1";
 
 /** Why a bundle was refused, one reason a line. Nothing of it was written. */
 export class Refused extends Error {
@@ -23,54 +43,6 @@ export class Refused extends Error {
 		);
 	}
 }
-
-type Check = (value: unknown) => boolean;
-const string = (most: number): Check => {
-	return (value) =>
-		typeof value === "string" &&
-		value.trim() !== "" &&
-		value.length <= most &&
-		!/\p{Cc}/u.test(value.replace(/[\t\n]/g, ""));
-};
-const orNull =
-	(check: Check): Check =>
-	(value) =>
-		value === null || check(value);
-const oneOf =
-	(values: readonly string[]): Check =>
-	(value) =>
-		typeof value === "string" && values.includes(value);
-const boolean: Check = (value) => typeof value === "boolean";
-const count: Check = (value) =>
-	typeof value === "number" && Number.isInteger(value) && value >= 0;
-const date: Check = (value) => {
-	if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d$/.test(value))
-		return false;
-	const time = new Date(`${value}T00:00:00Z`);
-	return !Number.isNaN(time.getTime()) && time.toISOString().startsWith(value);
-};
-const instant: Check = (value) =>
-	typeof value === "string" &&
-	/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) &&
-	!Number.isNaN(Date.parse(value));
-const url: Check = (value) => {
-	if (typeof value !== "string" || value.length > 2000) return false;
-	if (!/^https:\/\/[^\s"<>\\]+$/.test(value)) return false;
-	try {
-		const parsed = new URL(value);
-		return parsed.protocol === "https:" && !parsed.username && !parsed.password;
-	} catch {
-		return false;
-	}
-};
-
-interface Field {
-	check: Check;
-	optional?: true;
-}
-const field = (check: Check): Field => ({ check });
-const maybe = (check: Check): Field => ({ check, optional: true });
-type Shape = Record<string, Field>;
 
 const any = field(() => true);
 const BUNDLE: Shape = {
@@ -172,113 +144,117 @@ export interface Bundle {
 	meetingOf: Map<string, string>;
 }
 
-/** The bundle, or every reason it is refused. */
-export function readBundle(raw: unknown): Bundle {
-	if (!isRecord(raw)) throw new Refused(["the file is not a JSON object"]);
-	if (raw.schema_version !== "docket-v1")
-		throw new Refused([
-			`schema_version is ${JSON.stringify(raw.schema_version) ?? "missing"}, not "docket-v1"`,
-		]);
-	const reasons: string[] = [];
-
-	const namesIn = (value: unknown, where: string) => {
-		if (Array.isArray(value))
-			value.forEach((part, at) => {
-				namesIn(part, `${where}[${at}]`);
-			});
-		else if (isRecord(value))
-			for (const [key, part] of Object.entries(value)) {
-				if (RAW_NAMES.includes(key.toLowerCase()))
-					reasons.push(`${where}.${key} is a raw name field`);
-				namesIn(part, `${where}.${key}`);
-			}
-	};
-	namesIn(raw, "bundle");
-
-	const shaped = (value: unknown, shape: Shape, where: string) => {
-		if (!isRecord(value)) {
-			reasons.push(`${where} is not an object`);
-			return false;
+function namesIn(reasons: string[], value: unknown, where: string) {
+	if (Array.isArray(value))
+		value.forEach((part, at) => {
+			namesIn(reasons, part, `${where}[${at}]`);
+		});
+	else if (isRecord(value))
+		for (const [key, part] of Object.entries(value)) {
+			if (RAW_NAMES.includes(key.toLowerCase()))
+				reasons.push(`${where}.${key} is a raw name field`);
+			namesIn(reasons, part, `${where}.${key}`);
 		}
-		const before = reasons.length;
-		for (const key of Object.keys(value))
-			if (!Object.hasOwn(shape, key) && !RAW_NAMES.includes(key.toLowerCase()))
-				reasons.push(`${where}.${key} is not a field of docket-v1`);
-		for (const [key, { check, optional }] of Object.entries(shape))
-			if (!Object.hasOwn(value, key)) {
-				if (!optional) reasons.push(`${where}.${key} is missing`);
-			} else if (!check(value[key]))
-				reasons.push(
-					key === "source_url"
-						? `${where} has no link to its source document`
-						: key === "outcome_source_text"
-							? `${where} has no quote`
-							: `${where}.${key} is not acceptable`,
-				);
-		return reasons.length === before;
-	};
-	const list = (value: unknown, where: string): unknown[] => {
-		if (Array.isArray(value) && value.length > 0) return value;
-		reasons.push(`${where} is not a list, or is empty`);
-		return [];
-	};
-	/** Adds to a set, and says when it was there. */
-	const once = (seen: Set<string>, key: string, where: string) => {
-		if (seen.has(key)) reasons.push(`${where} is a duplicate: ${key}`);
-		seen.add(key);
-	};
+}
 
-	shaped(raw, BUNDLE, "bundle");
-	const window = raw.window as Bundle["window"];
-	const windowIsGood =
-		shaped(window, WINDOW, "window") &&
-		window.start <= window.end &&
-		window.end <= window.upcoming_through;
-	if (!windowIsGood && isRecord(window)) reasons.push("window is not in order");
+function shaped(
+	reasons: string[],
+	value: unknown,
+	shape: Shape,
+	where: string,
+) {
+	if (!isRecord(value)) {
+		reasons.push(`${where} is not an object`);
+		return false;
+	}
+	const before = reasons.length;
+	for (const key of Object.keys(value))
+		if (!Object.hasOwn(shape, key) && !RAW_NAMES.includes(key.toLowerCase()))
+			reasons.push(`${where}.${key} is not a field of docket-v1`);
+	for (const [key, { check, optional }] of Object.entries(shape))
+		if (!Object.hasOwn(value, key)) {
+			if (!optional) reasons.push(`${where}.${key} is missing`);
+		} else if (!check(value[key]))
+			reasons.push(
+				key === "source_url"
+					? `${where} has no link to its source document`
+					: key === "outcome_source_text"
+						? `${where} has no quote`
+						: `${where}.${key} is not acceptable`,
+			);
+	return reasons.length === before;
+}
 
+function list(reasons: string[], value: unknown, where: string): unknown[] {
+	if (Array.isArray(value) && value.length > 0) return value;
+	reasons.push(`${where} is not a list, or is empty`);
+	return [];
+}
+
+/** Adds to a set, and says when it was there. */
+function once(
+	reasons: string[],
+	seen: Set<string>,
+	key: string,
+	where: string,
+) {
+	if (seen.has(key)) reasons.push(`${where} is a duplicate: ${key}`);
+	seen.add(key);
+}
+
+function checkTowns(reasons: string[], raw: Record_) {
 	const towns = new Set<string>();
 	const slugs = new Set<string>();
-	for (const town of list(raw.towns, "towns")) {
+	for (const town of list(reasons, raw.towns, "towns")) {
 		if (!string(60)(town) || !isSlug(slugOf(town as string), 60)) {
 			reasons.push("towns holds something that is not a town");
 			continue;
 		}
-		once(towns, town as string, "towns");
-		once(slugs, slugOf(town as string), "a town's address");
+		once(reasons, towns, town as string, "towns");
+		once(reasons, slugs, slugOf(town as string), "a town's address");
 	}
+	return towns;
+}
 
+/** Each town's boards, as its source lists them. */
+function checkSources(reasons: string[], raw: Record_, towns: Set<string>) {
 	const sourced = new Set<string>();
 	/** A town's boards, as its source lists them. */
 	const boardsOf = new Map<string, Set<string>>();
-	list(raw.sources, "sources").forEach((source, at) => {
+	list(reasons, raw.sources, "sources").forEach((source, at) => {
 		const where = `sources[${at}]`;
-		if (!shaped(source, SOURCE, where)) return;
+		if (!shaped(reasons, source, SOURCE, where)) return;
 		const { town, boards } = source as Bundle["sources"][number];
 		if (!towns.has(town)) reasons.push(`${where}: unknown town ${town}`);
-		once(sourced, town, where);
+		once(reasons, sourced, town, where);
 		const seen = new Set<string>();
-		list(boards, `${where}.boards`).forEach((board, index) => {
+		list(reasons, boards, `${where}.boards`).forEach((board, index) => {
 			const here = `${where}.boards[${index}]`;
-			if (shaped(board, BOARD, here))
-				once(seen, String((board as Record_).board), here);
+			if (shaped(reasons, board, BOARD, here))
+				once(reasons, seen, String((board as Record_).board), here);
 		});
 		boardsOf.set(town, seen);
 	});
 	for (const town of towns)
 		if (!sourced.has(town)) reasons.push(`${town} has no source`);
+	return boardsOf;
+}
 
-	const inWindow = (day: unknown) =>
-		windowIsGood &&
-		String(day) >= window.start &&
-		String(day) <= window.upcoming_through;
+interface Known {
+	towns: Set<string>;
+	boardsOf: Map<string, Set<string>>;
+	inWindow: (day: unknown) => boolean;
+}
 
+function checkMeetings(reasons: string[], raw: Record_, known: Known) {
+	const { towns, boardsOf, inWindow } = known;
 	const meetings = new Map<string, Record_>();
 	const meetingIds = new Set<string>();
-	list(raw.meetings, "meetings").forEach((meeting, at) => {
+	list(reasons, raw.meetings, "meetings").forEach((meeting, at) => {
 		const where = `meetings[${at}]`;
-		if (!shaped(meeting, MEETING, where)) return;
+		if (!shaped(reasons, meeting, MEETING, where)) return;
 		const found = meeting as Bundle["meetings"][number];
-		once(meetingIds, found.id, where);
+		once(reasons, meetingIds, found.id, where);
 		meetings.set(found.id, found);
 		if (!towns.has(found.town))
 			reasons.push(`${where}: unknown town ${found.town}`);
@@ -290,17 +266,40 @@ export function readBundle(raw: unknown): Bundle {
 		if (!inWindow(found.meeting_date))
 			reasons.push(`${where}: ${found.meeting_date} is outside the window`);
 	});
+	return meetings;
+}
 
+const MEETING_KEYS = [
+	"town",
+	"board",
+	"board_type",
+	"subbody",
+	"meeting_date",
+	"meeting_type",
+];
+
+function checkItems(
+	reasons: string[],
+	raw: Record_,
+	known: Known,
+	meetings: Map<string, Record_>,
+) {
+	const { towns, inWindow } = known;
 	const meetingOf = new Map<string, string>();
 	const itemIds = new Set<string>();
 	const counts = new Map<string, number>();
-	list(raw.items, "items").forEach((item, at) => {
+	list(reasons, raw.items, "items").forEach((item, at) => {
 		const where = `items[${at}]`;
-		if (!shaped(item, ITEM, where)) return;
+		if (!shaped(reasons, item, ITEM, where)) return;
 		const found = item as Bundle["items"][number];
-		once(itemIds, found.id, where);
+		once(reasons, itemIds, found.id, where);
 		if (found.address_source !== undefined && found.address_source !== null)
-			shaped(found.address_source, ADDRESS_SOURCE, `${where}.address_source`);
+			shaped(
+				reasons,
+				found.address_source,
+				ADDRESS_SOURCE,
+				`${where}.address_source`,
+			);
 		if (!towns.has(found.town))
 			reasons.push(`${where}: unknown town ${found.town}`);
 		if (!inWindow(found.meeting_date))
@@ -312,14 +311,7 @@ export function readBundle(raw: unknown): Bundle {
 			reasons.push(`${where}: unknown meeting for ${found.id}`);
 			return;
 		}
-		for (const key of [
-			"town",
-			"board",
-			"board_type",
-			"subbody",
-			"meeting_date",
-			"meeting_type",
-		])
+		for (const key of MEETING_KEYS)
 			if (meeting[key] !== found[key])
 				reasons.push(`${where}.${key} is not its meeting's`);
 		meetingOf.set(found.id, meetingId);
@@ -330,6 +322,37 @@ export function readBundle(raw: unknown): Bundle {
 			reasons.push(
 				`${id} says ${meeting.item_count} items and has ${counts.get(id) ?? 0}`,
 			);
+	return meetingOf;
+}
+
+/** The bundle, or every reason it is refused. */
+export function readBundle(raw: unknown): Bundle {
+	if (!isRecord(raw)) throw new Refused(["the file is not a JSON object"]);
+	if (raw.schema_version !== "docket-v1")
+		throw new Refused([
+			`schema_version is ${JSON.stringify(raw.schema_version) ?? "missing"}, not "docket-v1"`,
+		]);
+	const reasons: string[] = [];
+
+	namesIn(reasons, raw, "bundle");
+
+	shaped(reasons, raw, BUNDLE, "bundle");
+	const window = raw.window as Bundle["window"];
+	const windowIsGood =
+		shaped(reasons, window, WINDOW, "window") &&
+		window.start <= window.end &&
+		window.end <= window.upcoming_through;
+	if (!windowIsGood && isRecord(window)) reasons.push("window is not in order");
+
+	const towns = checkTowns(reasons, raw);
+	const boardsOf = checkSources(reasons, raw, towns);
+	const inWindow = (day: unknown) =>
+		windowIsGood &&
+		String(day) >= window.start &&
+		String(day) <= window.upcoming_through;
+	const known: Known = { towns, boardsOf, inWindow };
+	const meetings = checkMeetings(reasons, raw, known);
+	const meetingOf = checkItems(reasons, raw, known, meetings);
 
 	if (reasons.length > 0) throw new Refused(reasons);
 	return {
@@ -411,45 +434,6 @@ export function checkShrink(
 }
 
 /**
- * Rows as JSON, in pieces that fit a D1 statement however it is sent
- * (100,000 bytes).
- */
-function pieces(rows: Record<string, Value>[]): string[] {
-	const found: string[] = [];
-	let piece: string[] = [];
-	let size = 2;
-	for (const row of rows) {
-		const text = JSON.stringify(row);
-		const bytes = Buffer.byteLength(text) + 1;
-		if (size + bytes > 80_000 && piece.length > 0) {
-			found.push(`[${piece.join(",")}]`);
-			piece = [];
-			size = 2;
-		}
-		piece.push(text);
-		size += bytes;
-	}
-	if (piece.length > 0) found.push(`[${piece.join(",")}]`);
-	return found;
-}
-
-/** Inserts rows that all have the same columns. */
-function inserts(table: string, rows: Record<string, Value>[]): Statement[] {
-	const columns = Object.keys(rows[0] ?? {});
-	const sql = `INSERT INTO ${table} (${columns.join(", ")}) SELECT ${columns
-		.map((column) => `json_extract(value, '$.${column}')`)
-		.join(", ")} FROM json_each(?1)`;
-	return pieces(rows).map((piece) => [sql, [piece]]);
-}
-
-const value = (from: unknown): Value =>
-	typeof from === "boolean"
-		? Number(from)
-		: typeof from === "string" || typeof from === "number"
-			? from
-			: null;
-
-/**
  * For how long a write that was asked for may still be made. The database itself
  * refuses it afterwards, however late it arrives, and a remote connection ends.
  */
@@ -465,76 +449,12 @@ export function loadStatements(
 	shrink: string | undefined,
 	now: string,
 ): Statement[] {
-	const slug = (town: unknown) => slugOf(String(town));
-	const pick = (from: Record_, columns: string[]) =>
-		Object.fromEntries(columns.map((column) => [column, value(from[column])]));
 	const seq = (current?.seq ?? 0) + 1;
 
-	const towns = bundle.sources.map((source) => ({
-		slug: slug(source.town),
-		...pick(source, ["town", "platform", "site"]),
-	}));
-	const boards = bundle.sources.flatMap((source) =>
-		source.boards.map((board, position) => ({
-			town_slug: slug(source.town),
-			position,
-			...pick(board, ["board", "minutes_online", "status", "note"]),
-		})),
-	);
-	const meetings = bundle.meetings.map((meeting) => ({
-		town_slug: slug(meeting.town),
-		...pick(meeting, [
-			"id",
-			"board",
-			"board_type",
-			"subbody",
-			"meeting_date",
-			"meeting_type",
-			"status",
-			"agenda_url",
-			"minutes_url",
-			"minutes_status",
-			"minutes_note",
-			"note",
-			"item_count",
-		]),
-	}));
-	const items = bundle.items.map((item) => {
-		const address = (item.address_source ?? {}) as Record_;
-		return {
-			meeting_id: bundle.meetingOf.get(item.id) ?? null,
-			town_slug: slug(item.town),
-			quote: value(item.outcome_source_text),
-			address_source_url: value(address.url),
-			address_source_label: value(address.label),
-			address_source_text: value(address.text),
-			address_source_ocr: value(address.ocr),
-			...pick(item, [
-				"id",
-				"board",
-				"board_type",
-				"subbody",
-				"meeting_date",
-				"meeting_type",
-				"kind",
-				"case_number",
-				"address",
-				"parcel",
-				"applicant_display",
-				"owner_display",
-				"request",
-				"status",
-				"status_label",
-				"outcome",
-				"source_type",
-				"source_url",
-				"source_ocr",
-				"agenda_url",
-				"minutes_url",
-				"collected_at",
-			]),
-		};
-	});
+	const towns = townRows(bundle);
+	const boards = boardRows(bundle);
+	const meetings = meetingRows(bundle);
+	const items = itemRows(bundle);
 	return [
 		// The number after the one this load read. Another load that finished
 		// since has taken it, and this whole batch fails. So it does when it arrives

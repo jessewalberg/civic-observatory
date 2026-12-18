@@ -1,27 +1,19 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-	BarChart3,
-	Bell,
-	Building2,
-	ClipboardList,
-	Clock,
-	Crown,
-	Loader2,
-	Search,
-	Server,
-	Shield,
-	TrendingUp,
-	Users,
-} from "lucide-react";
+import { createFileRoute } from "@tanstack/react-router";
 import { motion } from "motion/react";
-import { useState } from "react";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { useCommand, useRead } from "@/lib/data";
+import { AdminAccessDenied } from "@/components/admin/dashboard/AdminAccessDenied";
+import { AdminHeader } from "@/components/admin/dashboard/AdminHeader";
+import { AdminLoadingState } from "@/components/admin/dashboard/AdminLoadingState";
+import { AdminQuickLinks } from "@/components/admin/dashboard/AdminQuickLinks";
+import { AdminStatGrid } from "@/components/admin/dashboard/AdminStatGrid";
+import { MunicipalityStatsCard } from "@/components/admin/dashboard/MunicipalityStatsCard";
+import { PlatformHealthCard } from "@/components/admin/dashboard/PlatformHealthCard";
+import { ScraperStatsCard } from "@/components/admin/dashboard/ScraperStatsCard";
+import { UserActivityCard } from "@/components/admin/dashboard/UserActivityCard";
+import { useAdminDashboardData } from "@/components/admin/dashboard/useAdminDashboardData";
+import { useClaimInitialAdmin } from "@/components/admin/dashboard/useClaimInitialAdmin";
+import { useMunicipalityTotals } from "@/components/admin/dashboard/useMunicipalityTotals";
 import { requireAuth } from "@/lib/serverAuth";
-import { cn } from "@/lib/utils";
-import { api } from "../../../server/api";
+
 export const Route = createFileRoute("/admin/")({
 	beforeLoad: async () => {
 		await requireAuth();
@@ -39,95 +31,17 @@ function AdminIndexPage() {
 	return <AdminContent />;
 }
 function AdminContent() {
-	const [isClaimingAdmin, setIsClaimingAdmin] = useState(false);
-	const isAdmin = useRead(api.functions.users.queries.isAdmin, {});
-	const bootstrapStatus = useRead(
-		api.functions.users.queries.getAdminBootstrapStatus,
-		{},
-	);
-	const userStats = useRead(api.functions.users.queries.getAdminStats, {});
-	const scrapeStats = useRead(api.functions.scrapeJobs.queries.getStats, {});
-	const municipalities = useRead(api.functions.municipalities.queries.list, {});
-	const claimInitialAdmin = useCommand(
-		api.functions.users.mutations.claimInitialAdmin,
-	);
-	const isLoading =
-		isAdmin === undefined ||
-		bootstrapStatus === undefined ||
-		userStats === undefined ||
-		municipalities === undefined;
+	const v0 = useAdminDashboardData();
+	const v1 = useClaimInitialAdmin(v0);
+	const v2 = useMunicipalityTotals(v0);
+	const view = { ...v0, ...v1, ...v2 };
+	const { isAdmin, isLoading } = view;
 	if (isLoading) {
-		return (
-			<div className="min-h-screen bg-background flex items-center justify-center">
-				<Loader2 className="h-8 w-8 animate-spin text-primary" />
-			</div>
-		);
+		return <AdminLoadingState />;
 	}
-	const handleClaimInitialAdmin = async () => {
-		setIsClaimingAdmin(true);
-		try {
-			await claimInitialAdmin({});
-			toast.success("Admin access granted");
-		} catch (error) {
-			const message =
-				error instanceof Error ? error.message : "Failed to claim admin";
-			toast.error(message);
-		} finally {
-			setIsClaimingAdmin(false);
-		}
-	};
 	if (!isAdmin) {
-		return (
-			<div className="min-h-screen bg-background flex items-center justify-center">
-				<motion.div
-					initial={{ opacity: 0, y: 20 }}
-					animate={{ opacity: 1, y: 0 }}
-					className="text-center max-w-md mx-auto px-4"
-				>
-					<div className="rounded-full bg-red-500/10 p-4 mb-4 mx-auto w-fit">
-						<Shield className="h-8 w-8 text-red-400" />
-					</div>
-					<h1 className="font-display text-2xl font-bold text-foreground mb-2">
-						Access Denied
-					</h1>
-					<p className="text-muted-foreground mb-6">
-						You do not have admin privileges to access this page.
-					</p>
-					{bootstrapStatus?.canClaimInitialAdmin && (
-						<div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 mb-4 text-left">
-							<p className="text-sm text-amber-100">
-								No admin users exist yet. You can claim initial admin access for
-								this environment.
-							</p>
-							<Button
-								className="mt-3"
-								onClick={handleClaimInitialAdmin}
-								disabled={isClaimingAdmin}
-							>
-								{isClaimingAdmin ? (
-									<>
-										<Loader2 className="h-4 w-4 mr-2 animate-spin" />
-										Claiming...
-									</>
-								) : (
-									"Claim Initial Admin"
-								)}
-							</Button>
-						</div>
-					)}
-					<Link to="/">
-						<Button variant="outline">Return Home</Button>
-					</Link>
-				</motion.div>
-			</div>
-		);
+		return <AdminAccessDenied view={view} />;
 	}
-	// Calculate municipality stats
-	const totalMunicipalities = municipalities?.length ?? 0;
-	const activeMunicipalities =
-		municipalities?.filter((m) => m.isActive).length ?? 0;
-	const verifiedMunicipalities =
-		municipalities?.filter((m) => m.isVerified).length ?? 0;
 	return (
 		<div className="min-h-screen bg-background">
 			<div className="container mx-auto px-4 py-8">
@@ -137,350 +51,30 @@ function AdminContent() {
 					transition={{ duration: 0.4 }}
 				>
 					{/* Header */}
-					<div className="mb-8">
-						<div className="flex items-center gap-3 mb-2">
-							<div className="rounded-full bg-primary/10 p-2">
-								<Shield className="h-5 w-5 text-primary" />
-							</div>
-							<h1 className="font-display text-3xl font-bold text-foreground">
-								Admin Dashboard
-							</h1>
-						</div>
-						<p className="text-muted-foreground">
-							Overview of Civic Observatory platform metrics and management.
-						</p>
-					</div>
+					<AdminHeader />
 
 					{/* Quick Links */}
-					<div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-8 gap-4 mb-8">
-						<QuickLink
-							to="/admin/municipalities"
-							icon={Building2}
-							label="Municipalities"
-							description="Manage locations"
-						/>
-						<QuickLink
-							to="/admin/users"
-							icon={Users}
-							label="Users"
-							description="User management"
-						/>
-						<QuickLink
-							to="/admin/scrapers"
-							icon={Server}
-							label="Scrapers"
-							description="Scraper status"
-						/>
-						<QuickLink
-							to="/admin/coverage"
-							icon={BarChart3}
-							label="Coverage"
-							description="Health table"
-						/>
-						<QuickLink
-							to="/admin/coverage-requests"
-							icon={ClipboardList}
-							label="Requests"
-							description="Coverage queue"
-						/>
-						<QuickLink
-							to="/admin/alerts"
-							icon={Bell}
-							label="Alerts"
-							description="Delivery health"
-						/>
-						<QuickLink
-							to="/admin/jobs"
-							icon={Clock}
-							label="Jobs"
-							description="Failures + recovery"
-						/>
-						<QuickLink
-							to="/admin/investigations"
-							icon={Search}
-							label="Investigate"
-							description="Requeue + audit"
-						/>
-						<QuickLink
-							to="/explore"
-							icon={BarChart3}
-							label="Explore"
-							description="Public view"
-						/>
-					</div>
+					<AdminQuickLinks />
 
 					{/* Stats Grid */}
-					<div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-						<StatCard
-							label="Total Users"
-							value={userStats?.totalUsers ?? 0}
-							icon={Users}
-						/>
-						<StatCard
-							label="Pro Users"
-							value={userStats?.proUsers ?? 0}
-							icon={Crown}
-							variant="success"
-						/>
-						<StatCard
-							label="Free Users"
-							value={userStats?.freeUsers ?? 0}
-							icon={Users}
-							variant="info"
-						/>
-						<StatCard
-							label="Admins"
-							value={userStats?.adminUsers ?? 0}
-							icon={Shield}
-							variant="warning"
-						/>
-					</div>
+					<AdminStatGrid view={view} />
 
 					{/* Activity Stats */}
 					<div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
 						{/* User Activity */}
-						<Card className="p-6">
-							<div className="flex items-center gap-3 mb-4">
-								<TrendingUp className="h-5 w-5 text-primary" />
-								<h2 className="font-display text-lg font-semibold text-foreground">
-									User Activity (7 days)
-								</h2>
-							</div>
-							<div className="space-y-4">
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground">New signups</span>
-									<span className="text-xl font-bold text-foreground">
-										{userStats?.newUsersThisWeek ?? 0}
-									</span>
-								</div>
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground">Active users</span>
-									<span className="text-xl font-bold text-foreground">
-										{userStats?.activeUsersThisWeek ?? 0}
-									</span>
-								</div>
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground">Conversion rate</span>
-									<span className="text-xl font-bold text-foreground">
-										{userStats && userStats.totalUsers > 0
-											? Math.round(
-													(userStats.proUsers / userStats.totalUsers) * 100,
-												)
-											: 0}
-										%
-									</span>
-								</div>
-							</div>
-						</Card>
+						<UserActivityCard view={view} />
 
 						{/* Municipality Stats */}
-						<Card className="p-6">
-							<div className="flex items-center gap-3 mb-4">
-								<Building2 className="h-5 w-5 text-primary" />
-								<h2 className="font-display text-lg font-semibold text-foreground">
-									Municipalities
-								</h2>
-							</div>
-							<div className="space-y-4">
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground">Total</span>
-									<span className="text-xl font-bold text-foreground">
-										{totalMunicipalities}
-									</span>
-								</div>
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground">Active</span>
-									<span className="text-xl font-bold text-emerald-400">
-										{activeMunicipalities}
-									</span>
-								</div>
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground">Verified</span>
-									<span className="text-xl font-bold text-blue-400">
-										{verifiedMunicipalities}
-									</span>
-								</div>
-							</div>
-						</Card>
+						<MunicipalityStatsCard view={view} />
 
 						{/* Scraper Stats */}
-						<Card className="p-6">
-							<div className="flex items-center gap-3 mb-4">
-								<Server className="h-5 w-5 text-primary" />
-								<h2 className="font-display text-lg font-semibold text-foreground">
-									Scrapers (24h)
-								</h2>
-							</div>
-							<div className="space-y-4">
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground">Jobs run</span>
-									<span className="text-xl font-bold text-foreground">
-										{scrapeStats?.total ?? 0}
-									</span>
-								</div>
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground">Completed</span>
-									<span className="text-xl font-bold text-emerald-400">
-										{scrapeStats?.completed ?? 0}
-									</span>
-								</div>
-								<div className="flex justify-between items-center">
-									<span className="text-muted-foreground">Failed</span>
-									<span className="text-xl font-bold text-red-400">
-										{scrapeStats?.failed ?? 0}
-									</span>
-								</div>
-							</div>
-						</Card>
+						<ScraperStatsCard view={view} />
 					</div>
 
 					{/* Platform Health */}
-					<Card className="p-6">
-						<div className="flex items-center gap-3 mb-4">
-							<Clock className="h-5 w-5 text-primary" />
-							<h2 className="font-display text-lg font-semibold text-foreground">
-								Platform Health
-							</h2>
-						</div>
-						<div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-							<HealthMetric
-								label="Scraper Success Rate"
-								value={
-									scrapeStats && scrapeStats.total > 0
-										? Math.round(
-												(scrapeStats.completed / scrapeStats.total) * 100,
-											)
-										: 100
-								}
-								suffix="%"
-								status={
-									scrapeStats && scrapeStats.total > 0
-										? scrapeStats.completed / scrapeStats.total >= 0.8
-											? "good"
-											: scrapeStats.completed / scrapeStats.total >= 0.5
-												? "warning"
-												: "bad"
-										: "good"
-								}
-							/>
-							<HealthMetric
-								label="Meetings Found (24h)"
-								value={scrapeStats?.meetingsFound ?? 0}
-								status="good"
-							/>
-							<HealthMetric
-								label="Active Municipalities"
-								value={Math.round(
-									(activeMunicipalities / Math.max(totalMunicipalities, 1)) *
-										100,
-								)}
-								suffix="%"
-								status={
-									activeMunicipalities / Math.max(totalMunicipalities, 1) >= 0.8
-										? "good"
-										: "warning"
-								}
-							/>
-							<HealthMetric
-								label="User Growth (7d)"
-								value={userStats?.newUsersThisWeek ?? 0}
-								prefix="+"
-								status="good"
-							/>
-						</div>
-					</Card>
+					<PlatformHealthCard view={view} />
 				</motion.div>
 			</div>
-		</div>
-	);
-}
-function QuickLink({
-	to,
-	icon: Icon,
-	label,
-	description,
-}: {
-	to: string;
-	icon: React.ComponentType<{
-		className?: string;
-	}>;
-	label: string;
-	description: string;
-}) {
-	return (
-		<Link to={to}>
-			<Card className="p-4 hover:bg-muted/50 transition-colors cursor-pointer">
-				<div className="flex items-center gap-3">
-					<div className="rounded-full bg-primary/10 p-2">
-						<Icon className="h-4 w-4 text-primary" />
-					</div>
-					<div>
-						<p className="font-medium text-foreground">{label}</p>
-						<p className="text-xs text-muted-foreground">{description}</p>
-					</div>
-				</div>
-			</Card>
-		</Link>
-	);
-}
-function StatCard({
-	label,
-	value,
-	icon: Icon,
-	variant = "default",
-}: {
-	label: string;
-	value: string | number;
-	icon: React.ComponentType<{
-		className?: string;
-	}>;
-	variant?: "default" | "success" | "destructive" | "warning" | "info";
-}) {
-	const iconColors = {
-		default: "text-muted-foreground",
-		success: "text-emerald-400",
-		destructive: "text-red-400",
-		warning: "text-amber-400",
-		info: "text-blue-400",
-	};
-	return (
-		<Card className="p-4">
-			<div className="flex items-center gap-3">
-				<Icon className={cn("h-5 w-5", iconColors[variant])} />
-				<div>
-					<p className="text-2xl font-bold text-foreground">{value}</p>
-					<p className="text-xs text-muted-foreground">{label}</p>
-				</div>
-			</div>
-		</Card>
-	);
-}
-function HealthMetric({
-	label,
-	value,
-	prefix,
-	suffix,
-	status,
-}: {
-	label: string;
-	value: number;
-	prefix?: string;
-	suffix?: string;
-	status: "good" | "warning" | "bad";
-}) {
-	const statusColors = {
-		good: "text-emerald-400",
-		warning: "text-amber-400",
-		bad: "text-red-400",
-	};
-	return (
-		<div className="text-center">
-			<p className={cn("text-3xl font-bold", statusColors[status])}>
-				{prefix}
-				{value}
-				{suffix}
-			</p>
-			<p className="text-sm text-muted-foreground mt-1">{label}</p>
 		</div>
 	);
 }

@@ -4,11 +4,9 @@ import {
 	CoverageReliabilityBadge,
 	type PublicCoverageBadge,
 } from "@/components/CoverageReliabilityBadge";
-import {
-	normalizeTopics,
-	type Topic,
-	TopicBadge,
-} from "@/components/TopicBadge";
+import { MeetingCardDate } from "@/components/meetingCard/MeetingCardDate";
+import { MeetingCardTopics } from "@/components/meetingCard/MeetingCardTopics";
+import { normalizeTopics } from "@/components/TopicBadge";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -115,18 +113,7 @@ export function MeetingCard({
 					)}
 				>
 					<div className="flex items-start gap-4">
-						{/* Date column */}
-						<div className="flex-shrink-0 text-center min-w-[60px]">
-							<div className="text-2xl font-bold text-foreground">
-								{date.getDate()}
-							</div>
-							<div className="text-xs text-muted-foreground uppercase">
-								{date.toLocaleDateString("en-US", { month: "short" })}
-							</div>
-							<div className="text-xs text-muted-foreground">
-								{date.getFullYear()}
-							</div>
-						</div>
+						<MeetingCardDate date={date} />
 
 						{/* Content column */}
 						<div className="flex-1 min-w-0 space-y-2">
@@ -165,23 +152,11 @@ export function MeetingCard({
 								</p>
 							)}
 
-							{/* Topics */}
-							{displayTopics.length > 0 && (
-								<div className="flex flex-wrap items-center gap-1.5">
-									{displayTopics.map((topic) => (
-										<TopicBadge
-											key={topic}
-											topic={topic as Topic}
-											className="text-xs"
-										/>
-									))}
-									{hasMoreTopics && (
-										<span className="text-xs text-muted-foreground">
-											+{normalized.length - 3} more
-										</span>
-									)}
-								</div>
-							)}
+							<MeetingCardTopics
+								displayTopics={displayTopics}
+								hasMoreTopics={hasMoreTopics}
+								totalTopics={normalized.length}
+							/>
 						</div>
 
 						{/* Arrow indicator */}

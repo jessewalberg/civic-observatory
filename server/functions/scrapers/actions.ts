@@ -4,37 +4,26 @@ import { entityId } from "../../id";
 import { defineTask, privateTask } from "../../procedure";
 // Initialize scrapers when this module loads
 import "../../scrapers/init";
-import type { Doc, Id } from "../../model";
+import type { Id } from "../../model";
 import {
 	detectPlatform,
 	findScraperForUrl,
 	getScraper,
 } from "../../scrapers/registry";
-import type {
-	Platform,
-	ScrapedMeeting,
-	ScraperConfig,
-	ScraperError,
-} from "../../scrapers/types";
-import { normalizeUrl } from "../../scrapers/utils";
+import type { Platform } from "../../scrapers/types";
 import {
 	buildScraperValidationReport,
-	type DuplicateValidationResult,
 	type ScraperValidationReport,
 } from "../../scrapers/validation";
+import {
+	executeScrape,
+	failScrapeJob,
+	type RunScraperResult,
+	scraperConfigFromMunicipality,
+} from "./scrapeRun";
+import { collectValidationOutcome } from "./validateRun";
 
 // Result types for actions
-interface RunScraperResult {
-	success: boolean;
-	error?: string;
-	jobId?: Id<"scrapeJobs">;
-	stats?: {
-		found: number;
-		created: number;
-		skipped: number;
-		failed: number;
-	};
-}
 interface ScrapeAllDueResult {
 	scheduled: number;
 	municipalities: Array<{
@@ -80,37 +69,11 @@ export const runScraper = privateTask({
 			{ municipalityId: args.municipalityId },
 		);
 		if (!municipality) {
-			await ctx.call(
-				internal.functions.scrapers.mutations.updateScrapeJobStatus,
-				{
-					jobId,
-					status: "failed",
-					completedAt: Date.now(),
-					errors: [
-						{
-							message: "Municipality not found",
-							timestamp: Date.now(),
-						},
-					],
-				},
-			);
+			await failScrapeJob(ctx, jobId, "Municipality not found");
 			return { success: false, error: "Municipality not found" };
 		}
 		if (!municipality.meetingsPageUrl) {
-			await ctx.call(
-				internal.functions.scrapers.mutations.updateScrapeJobStatus,
-				{
-					jobId,
-					status: "failed",
-					completedAt: Date.now(),
-					errors: [
-						{
-							message: "No meetings page URL configured",
-							timestamp: Date.now(),
-						},
-					],
-				},
-			);
+			await failScrapeJob(ctx, jobId, "No meetings page URL configured");
 			return { success: false, error: "No meetings page URL configured" };
 		}
 		// 3. Mark job as running
@@ -133,213 +96,19 @@ export const runScraper = privateTask({
 				);
 			}
 			// 5. Build scraper config from municipality settings
-			const scraperConfig: ScraperConfig | undefined = municipality.scrapeConfig
-				? {
-						meetingListSelector: municipality.scrapeConfig.meetingListSelector,
-						meetingLinkSelector: municipality.scrapeConfig.meetingLinkSelector,
-						dateSelector: municipality.scrapeConfig.dateSelector,
-						dateFormat: municipality.scrapeConfig.dateFormat,
-						contentSelector: municipality.scrapeConfig.contentSelector,
-						frequencyHours: municipality.scrapeConfig.frequencyHours,
-					}
-				: undefined;
-			// 6. Run scrape
-			const result = await scraper.scrape(
-				municipality.meetingsPageUrl,
-				scraperConfig,
-			);
-			// 7. Process each meeting
-			let meetingsCreated = 0;
-			let meetingsSkipped = 0;
-			let meetingsFailed = 0;
-			for (const meeting of result.meetings) {
-				try {
-					const sourceUrlForMeeting = meeting.sourceUrl;
-					const alternateSourceUrls = alternateSourceUrlsForMeeting(meeting);
-					// Check for duplicates
-					const existing = await ctx.call(
-						internal.functions.scrapers.queries.checkMeetingExists,
-						{
-							municipalityId: args.municipalityId,
-							contentHash: meeting.contentHash,
-							sourceUrl: sourceUrlForMeeting,
-							alternateSourceUrls,
-						},
-					);
-					if (existing.exists) {
-						if (existing.reason === "source_url" && existing.meetingId) {
-							await ctx.call(
-								internal.functions.scrapers.mutations
-									.refreshExistingMeetingFromScrape,
-								{
-									meetingId: existing.meetingId,
-									sourceUrl: sourceUrlForMeeting,
-									contentHash: meeting.contentHash,
-									scrapeJobId: jobId,
-								},
-							);
-						}
-						meetingsSkipped++;
-						continue;
-					}
-					// Extract content if we have a document URL
-					let rawContent = meeting.rawContent;
-					if (!rawContent && meeting.documentUrl) {
-						// For PDFs, we'll handle extraction during summarization
-						// For HTML pages, try to extract now
-						if (!isLikelyDocumentUrl(meeting.documentUrl)) {
-							rawContent =
-								(await scraper.extractContent(
-									meeting.documentUrl,
-									scraperConfig,
-								)) ?? undefined;
-						}
-					}
-					// If we still have no content, try the source URL when it isn't the listing page.
-					if (
-						!rawContent &&
-						sourceUrlForMeeting &&
-						!isLikelyDocumentUrl(sourceUrlForMeeting) &&
-						!urlsMatch(sourceUrlForMeeting, municipality.meetingsPageUrl)
-					) {
-						rawContent =
-							(await scraper.extractContent(
-								sourceUrlForMeeting,
-								scraperConfig,
-							)) ?? undefined;
-					}
-					// Skip meetings where we have no content and the source URL
-					// is just the listings page — these can never be summarized.
-					if (
-						!rawContent &&
-						urlsMatch(sourceUrlForMeeting, municipality.meetingsPageUrl)
-					) {
-						meetingsSkipped++;
-						continue;
-					}
-					// Create meeting record
-					const meetingId = await ctx.call(
-						internal.functions.scrapers.mutations.createMeetingFromScrape,
-						{
-							municipalityId: args.municipalityId,
-							title: meeting.title,
-							meetingType: meeting.meetingType,
-							meetingDate: meeting.meetingDate,
-							sourceUrl: sourceUrlForMeeting,
-							rawContent,
-							contentHash: meeting.contentHash,
-							scrapeJobId: jobId,
-						},
-					);
-					const isFutureMeeting = meeting.meetingDate > Date.now();
-					if (
-						shouldQueueSummarization({
-							rawContent,
-							sourceUrl: sourceUrlForMeeting,
-							meetingsPageUrl: municipality.meetingsPageUrl,
-						})
-					) {
-						await ctx.jobs.enqueue(
-							0,
-							internal.functions.ai.summarize.summarizeMeeting,
-							{
-								meetingId,
-								kind: isFutureMeeting ? "agenda_preview" : "summary",
-							},
-						);
-					}
-					meetingsCreated++;
-				} catch (error) {
-					meetingsFailed++;
-					await ctx.call(
-						internal.functions.scrapers.mutations.addScrapeJobError,
-						{
-							jobId,
-							error: {
-								message:
-									error instanceof Error
-										? error.message
-										: "Failed to process meeting",
-								url: meeting.sourceUrl,
-								timestamp: Date.now(),
-							},
-						},
-					);
-				}
-			}
-			// 8. Determine final status
-			const hasErrors = result.errors.length > 0 || meetingsFailed > 0;
-			const hasSuccesses = meetingsCreated > 0;
-			const finalStatus = hasErrors
-				? hasSuccesses
-					? "partial"
-					: "failed"
-				: "completed";
-			// 9. Update job results
-			await ctx.call(
-				internal.functions.scrapers.mutations.updateScrapeJobStatus,
-				{
-					jobId,
-					status: finalStatus,
-					completedAt: Date.now(),
-					meetingsFound: result.stats.found,
-					meetingsCreated,
-					meetingsSkipped,
-					meetingsFailed,
-					errors: result.errors.map((e: ScraperError) => ({
-						message: e.message,
-						url: e.url,
-						timestamp: e.timestamp,
-					})),
-				},
-			);
-			// 10. Update municipality status
-			const municipalityStatus =
-				finalStatus === "completed" ? "success" : finalStatus;
-			await ctx.call(
-				internal.functions.scrapers.mutations.updateMunicipalityScrapeStatus,
-				{
-					municipalityId: args.municipalityId,
-					status: municipalityStatus as "success" | "failed" | "partial",
-					error:
-						result.errors.length > 0 ? result.errors[0].message : undefined,
-				},
-			);
-			return {
-				success: finalStatus !== "failed",
-				...(finalStatus === "failed"
-					? {
-							error:
-								result.errors[0]?.message ??
-								"Every discovered meeting failed processing",
-						}
-					: {}),
+			const scraperConfig = scraperConfigFromMunicipality(municipality);
+			return await executeScrape(ctx, {
+				municipalityId: args.municipalityId,
 				jobId,
-				stats: {
-					found: result.stats.found,
-					created: meetingsCreated,
-					skipped: meetingsSkipped,
-					failed: meetingsFailed,
-				},
-			};
+				scraper,
+				scraperConfig,
+				meetingsPageUrl: municipality.meetingsPageUrl,
+			});
 		} catch (error) {
 			const errorMessage =
 				error instanceof Error ? error.message : "Unknown error";
 			// Update job as failed
-			await ctx.call(
-				internal.functions.scrapers.mutations.updateScrapeJobStatus,
-				{
-					jobId,
-					status: "failed",
-					completedAt: Date.now(),
-					errors: [
-						{
-							message: errorMessage,
-							timestamp: Date.now(),
-						},
-					],
-				},
-			);
+			await failScrapeJob(ctx, jobId, errorMessage);
 			// Update municipality status
 			await ctx.call(
 				internal.functions.scrapers.mutations.updateMunicipalityScrapeStatus,
@@ -353,41 +122,6 @@ export const runScraper = privateTask({
 		}
 	},
 });
-function isLikelyDocumentUrl(url: string): boolean {
-	return (
-		/\.pdf(\?|#|$)/i.test(url) ||
-		/\/ViewFile/i.test(url) ||
-		/\/View\.ashx/i.test(url)
-	);
-}
-function urlsMatch(a: string, b?: string): boolean {
-	if (!b) return false;
-	return normalizeUrl(a) === normalizeUrl(b);
-}
-function alternateSourceUrlsForMeeting(
-	meeting: ScrapedMeeting,
-): string[] | undefined {
-	if (
-		!meeting.documentUrl ||
-		urlsMatch(meeting.documentUrl, meeting.sourceUrl)
-	) {
-		return undefined;
-	}
-	return [meeting.documentUrl];
-}
-function shouldQueueSummarization(args: {
-	rawContent?: string;
-	sourceUrl: string;
-	meetingsPageUrl?: string;
-}): boolean {
-	if (args.rawContent && args.rawContent.trim().length > 0) {
-		return true;
-	}
-	if (isLikelyDocumentUrl(args.sourceUrl)) {
-		return true;
-	}
-	return !urlsMatch(args.sourceUrl, args.meetingsPageUrl);
-}
 function detectValidationPlatform(
 	sourceUrl: string,
 	configuredPlatform?: Platform,
@@ -399,27 +133,6 @@ function detectValidationPlatform(
 		return configuredPlatform ?? "generic";
 	}
 	return detectPlatform(sourceUrl);
-}
-function scraperConfigFromMunicipality(
-	municipality: Doc<"municipalities"> | null | undefined,
-): ScraperConfig | undefined {
-	if (!municipality?.scrapeConfig) return undefined;
-	return {
-		meetingListSelector: municipality.scrapeConfig.meetingListSelector,
-		meetingLinkSelector: municipality.scrapeConfig.meetingLinkSelector,
-		dateSelector: municipality.scrapeConfig.dateSelector,
-		dateFormat: municipality.scrapeConfig.dateFormat,
-		contentSelector: municipality.scrapeConfig.contentSelector,
-		frequencyHours: municipality.scrapeConfig.frequencyHours,
-	};
-}
-function scraperErrorFromException(error: unknown, url: string): ScraperError {
-	return {
-		message: error instanceof Error ? error.message : "Unknown scraper error",
-		url,
-		code: "unknown",
-		timestamp: Date.now(),
-	};
 }
 // ═══════════════════════════════════════════════════════════════
 // SCRAPE ALL DUE - Find and scrape all municipalities due
@@ -531,72 +244,15 @@ export const validateScraper = defineTask({
 				: undefined;
 		const selectedPlatform = scraper?.platform;
 		const scraperFound = Boolean(scraper);
-		let scrapeSucceeded = false;
-		let meetings: ScrapedMeeting[] = [];
-		let errors: ScraperError[] = [];
-		let duplicateResults: DuplicateValidationResult[] | undefined;
-		if (!sourceUrl) {
-			errors = [
-				{
-					message: "No source URL provided for validation",
-					code: "unknown",
-					timestamp: Date.now(),
-				},
-			];
-		} else if (configuredPlatform === "manual") {
-			errors = [
-				{
-					message: "Manual municipalities do not have automatic scrapers",
-					url: sourceUrl,
-					code: "unknown",
-					timestamp: Date.now(),
-				},
-			];
-		} else if (!scraper) {
-			errors = [
-				{
-					message: `No scraper available for ${detectedPlatform}`,
-					url: sourceUrl,
-					code: "unknown",
-					timestamp: Date.now(),
-				},
-			];
-		} else {
-			try {
-				const result = await scraper.scrape(
-					sourceUrl,
-					scraperConfigFromMunicipality(municipality),
-				);
-				scrapeSucceeded = result.success;
-				meetings = result.meetings;
-				errors = result.errors;
-			} catch (error) {
-				errors = [scraperErrorFromException(error, sourceUrl)];
-			}
-			if (args.municipalityId && meetings.length > 0) {
-				duplicateResults = await Promise.all(
-					meetings.map(async (meeting) => {
-						const sourceUrlForMeeting = meeting.sourceUrl;
-						const alternateSourceUrls = alternateSourceUrlsForMeeting(meeting);
-						const existing = await ctx.call(
-							internal.functions.scrapers.queries.checkMeetingExists,
-							{
-								municipalityId: args.municipalityId as Id<"municipalities">,
-								contentHash: meeting.contentHash,
-								sourceUrl: sourceUrlForMeeting,
-								alternateSourceUrls,
-							},
-						);
-						return {
-							exists: existing.exists,
-							sourceUrl: sourceUrlForMeeting,
-							contentHash: meeting.contentHash,
-							reason: existing.reason,
-						};
-					}),
-				);
-			}
-		}
+		const { scrapeSucceeded, meetings, errors, duplicateResults } =
+			await collectValidationOutcome(ctx, {
+				municipalityId: args.municipalityId,
+				municipality,
+				sourceUrl,
+				configuredPlatform,
+				detectedPlatform,
+				scraper,
+			});
 		const completedAt = Date.now();
 		const report = buildScraperValidationReport({
 			now: completedAt,

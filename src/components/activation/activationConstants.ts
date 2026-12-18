@@ -1,0 +1,1 @@
+export const ACTIVATION_RESULT_LIMIT = 12;

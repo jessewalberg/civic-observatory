@@ -167,6 +167,71 @@ try {
 				}
 		}
 	}
+	function mapUserIdentity(_id: string, row: Record<string, unknown>) {
+		const originalSubject =
+			typeof row.clerkUserId === "string" ? row.clerkUserId : undefined;
+		const mappedSubject = identityMap.get(_id);
+		if (originalSubject && mappedSubject && originalSubject !== mappedSubject)
+			throw new MigrationError(
+				"Identity map cannot replace an existing Clerk subject",
+			);
+		const subject = originalSubject ?? mappedSubject;
+		const legacy = subject ? accounts.get(subject) : undefined;
+		if (subject && !legacy)
+			throw new MigrationError(
+				"A mapped Clerk subject is missing from the verified owner export",
+			);
+		if (legacy) {
+			if (String(row.email).toLowerCase() !== legacy.email)
+				throw new MigrationError(
+					"App/provider email mismatch requires owner review",
+				);
+			if (assignedIdentities.has(legacy.id))
+				throw new MigrationError(
+					"Multiple app rows claim the same provider identity; owner review required",
+				);
+			assignedIdentities.add(legacy.id);
+			row.authUserId = legacy.id;
+			userMappings.set(_id, legacy.id);
+		} else {
+			// Preserve data and references, but never transfer privileges by matching email.
+			pendingIdentities.push({
+				appUserId: _id,
+				provider:
+					typeof row.workosUserId === "string" ? "workos" : "unassigned",
+				subject:
+					typeof row.workosUserId === "string" ? row.workosUserId : undefined,
+			});
+			userMappings.set(_id, `legacy:pending:${_id}`);
+		}
+		identityMap.delete(_id);
+		delete row.clerkUserId;
+		delete row.workosUserId;
+		if (row.stripeCustomerId || row.stripeSubscriptionId)
+			row.billingMode = "live";
+	}
+	function trackDocumentOwner(
+		table: string,
+		normalized: Record<string, unknown>,
+	) {
+		if (
+			table !== "meetings" ||
+			!("documentId" in normalized) ||
+			typeof normalized.documentId !== "string"
+		)
+			return;
+		if (
+			!("uploadedByUserId" in normalized) ||
+			typeof normalized.uploadedByUserId !== "string"
+		)
+			throw new MigrationError(
+				"Stored document has no attributable account owner",
+			);
+		const owner = documentOwners.get(normalized.documentId);
+		if (owner && owner !== normalized.uploadedByUserId)
+			throw new MigrationError("Stored document has conflicting owners");
+		documentOwners.set(normalized.documentId, normalized.uploadedByUserId);
+	}
 	for (const table of Object.keys(models) as TableName[]) {
 		await rows(path.join(input, table, "documents.jsonl"), (original) => {
 			const { _id, _creationTime, ...row } = original;
@@ -176,55 +241,7 @@ try {
 				ids.has(_id)
 			)
 				throw new MigrationError("Missing or duplicate record identity");
-			if (table === "users") {
-				const originalSubject =
-					typeof row.clerkUserId === "string" ? row.clerkUserId : undefined;
-				const mappedSubject = identityMap.get(_id);
-				if (
-					originalSubject &&
-					mappedSubject &&
-					originalSubject !== mappedSubject
-				)
-					throw new MigrationError(
-						"Identity map cannot replace an existing Clerk subject",
-					);
-				const subject = originalSubject ?? mappedSubject;
-				const legacy = subject ? accounts.get(subject) : undefined;
-				if (subject && !legacy)
-					throw new MigrationError(
-						"A mapped Clerk subject is missing from the verified owner export",
-					);
-				if (legacy) {
-					if (String(row.email).toLowerCase() !== legacy.email)
-						throw new MigrationError(
-							"App/provider email mismatch requires owner review",
-						);
-					if (assignedIdentities.has(legacy.id))
-						throw new MigrationError(
-							"Multiple app rows claim the same provider identity; owner review required",
-						);
-					assignedIdentities.add(legacy.id);
-					row.authUserId = legacy.id;
-					userMappings.set(_id, legacy.id);
-				} else {
-					// Preserve data and references, but never transfer privileges by matching email.
-					pendingIdentities.push({
-						appUserId: _id,
-						provider:
-							typeof row.workosUserId === "string" ? "workos" : "unassigned",
-						subject:
-							typeof row.workosUserId === "string"
-								? row.workosUserId
-								: undefined,
-					});
-					userMappings.set(_id, `legacy:pending:${_id}`);
-				}
-				identityMap.delete(_id);
-				delete row.clerkUserId;
-				delete row.workosUserId;
-				if (row.stripeCustomerId || row.stripeSubscriptionId)
-					row.billingMode = "live";
-			}
+			if (table === "users") mapUserIdentity(_id, row);
 			if (table === "meetings" && row.documentStorageId !== undefined) {
 				row.documentId = row.documentStorageId;
 				delete row.documentStorageId;
@@ -234,23 +251,7 @@ try {
 			ids.set(_id, table);
 			counts[table] = (counts[table] ?? 0) + 1;
 			const body = { ...normalized, _id, _creationTime };
-			if (
-				table === "meetings" &&
-				"documentId" in normalized &&
-				typeof normalized.documentId === "string"
-			) {
-				if (
-					!("uploadedByUserId" in normalized) ||
-					typeof normalized.uploadedByUserId !== "string"
-				)
-					throw new MigrationError(
-						"Stored document has no attributable account owner",
-					);
-				const owner = documentOwners.get(normalized.documentId);
-				if (owner && owner !== normalized.uploadedByUserId)
-					throw new MigrationError("Stored document has conflicting owners");
-				documentOwners.set(normalized.documentId, normalized.uploadedByUserId);
-			}
+			trackDocumentOwner(table, normalized);
 			statements.push(
 				`INSERT INTO app_records(id,collection,body) VALUES(${literal(_id)},${literal(table)},${literal(JSON.stringify(body))});`,
 			);

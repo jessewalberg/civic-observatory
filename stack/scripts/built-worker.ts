@@ -106,22 +106,9 @@ function alchemyServed(state: string, release: string): Served {
 	};
 }
 
-/** `alchemy`: the commit it is built for, as Alchemy builds it. */
-export async function startBuiltWorker(
-	port: number,
-	first: WorkerSettings,
-	alchemy?: string,
-) {
-	/** Relative to stack/: what `--state` of the scripts takes. */
-	const state = `.smoke/built-${randomUUID()}`;
-	let served: Served;
-	/** Requests the Worker sent, as "METHOD origin/path". */
-	const egress: string[] = [];
-	/** Lines the Worker wrote to its console. */
-	const lines: string[] = [];
-	/** Analytics Engine data points captured when settings.captureRecords is true. */
-	const dataPoints: RecordedDataPoint[] = [];
-	const read = (stream: Readable) => {
+/** Splits a runtime stream into console lines and Analytics Engine points. */
+function streamReader(lines: string[], dataPoints: RecordedDataPoint[]) {
+	return (stream: Readable) => {
 		let rest = "";
 		stream.on("data", (chunk: Buffer) => {
 			const parts = (rest + chunk.toString("utf8")).split("\n");
@@ -143,73 +130,117 @@ export async function startBuiltWorker(
 			}
 		});
 	};
+}
 
-	function options(settings: WorkerSettings) {
-		const built = unstable_getMiniflareWorkerOptions(served.config);
-		const { modulesRules: _, ...worker } = built.workerOptions;
-		return {
-			host: "127.0.0.1",
-			port,
-			https: settings.https ?? false,
-			d1Persist: `${root}${state}/v3/d1`,
-			handleRuntimeStdio(stdout: Readable, stderr: Readable) {
-				read(stdout);
-				read(stderr);
-			},
-			workers: [
-				{
-					...worker,
-					name: "app",
-					rootPath: served.folder,
-					modulesRoot: served.folder,
-					modules: served.modules.map((path) => ({
-						type: "ESModule" as const,
-						path,
-					})),
-					bindings: { ...worker.bindings, ...settings.bindings },
-					...(settings.noData
-						? { d1Databases: { DB: "00000000-0000-0000-0000-00000000000e" } }
-						: {}),
-					...(settings.limit === "bound"
-						? {
-								ratelimits: {
-									[CALLS.binding]: {
-										simple: { limit: CALLS.calls, period: CALLS.period },
-									},
-								},
-							}
-						: {}),
-					...(settings.limit === "broken"
-						? { serviceBindings: { [CALLS.binding]: "ops" } }
-						: {}),
-					...(settings.captureRecords
-						? { wrappedBindings: { REQUEST_RECORDS: "records" } }
-						: {}),
-					outboundService(request: { method: string; url: string }) {
-						const url = new URL(request.url);
-						egress.push(`${request.method} ${url.origin}${url.pathname}`);
-						return new WorkerResponse("refused", { status: 599 });
+/** What the Miniflare options need from one running Worker. */
+interface WorkerRun {
+	port: number;
+	/** Relative to stack/. */
+	state: string;
+	served: Served;
+	/** Requests the Worker sent, as "METHOD origin/path". */
+	egress: string[];
+	read: (stream: Readable) => void;
+}
+
+/** The Worker under test: its build, bindings and a refusing outbound. */
+function appWorker(
+	run: WorkerRun,
+	settings: WorkerSettings,
+	worker: ReturnType<
+		typeof unstable_getMiniflareWorkerOptions
+	>["workerOptions"],
+) {
+	const { served, egress } = run;
+	return {
+		...worker,
+		name: "app",
+		rootPath: served.folder,
+		modulesRoot: served.folder,
+		modules: served.modules.map((path) => ({
+			type: "ESModule" as const,
+			path,
+		})),
+		bindings: { ...worker.bindings, ...settings.bindings },
+		...(settings.noData
+			? { d1Databases: { DB: "00000000-0000-0000-0000-00000000000e" } }
+			: {}),
+		...(settings.limit === "bound"
+			? {
+					ratelimits: {
+						[CALLS.binding]: {
+							simple: { limit: CALLS.calls, period: CALLS.period },
+						},
 					},
-				},
-				{
-					name: "ops",
-					compatibilityDate: "2026-01-14",
-					modules: true,
-					d1Databases: worker.d1Databases,
-					script: BATCH_WORKER,
-				},
-				...(settings.captureRecords
-					? [
-							{
-								name: "records",
-								modules: true,
-								script: RECORDS_WORKER,
-							},
-						]
-					: []),
-			],
-		} as ConstructorParameters<typeof Miniflare>[0];
-	}
+				}
+			: {}),
+		...(settings.limit === "broken"
+			? { serviceBindings: { [CALLS.binding]: "ops" } }
+			: {}),
+		...(settings.captureRecords
+			? { wrappedBindings: { REQUEST_RECORDS: "records" } }
+			: {}),
+		outboundService(request: { method: string; url: string }) {
+			const url = new URL(request.url);
+			egress.push(`${request.method} ${url.origin}${url.pathname}`);
+			return new WorkerResponse("refused", { status: 599 });
+		},
+	};
+}
+
+function miniflareOptions(run: WorkerRun, settings: WorkerSettings) {
+	const built = unstable_getMiniflareWorkerOptions(run.served.config);
+	const { modulesRules: _, ...worker } = built.workerOptions;
+	return {
+		host: "127.0.0.1",
+		port: run.port,
+		https: settings.https ?? false,
+		d1Persist: `${root}${run.state}/v3/d1`,
+		handleRuntimeStdio(stdout: Readable, stderr: Readable) {
+			run.read(stdout);
+			run.read(stderr);
+		},
+		workers: [
+			appWorker(run, settings, worker),
+			{
+				name: "ops",
+				compatibilityDate: "2026-01-14",
+				modules: true,
+				d1Databases: worker.d1Databases,
+				script: BATCH_WORKER,
+			},
+			...(settings.captureRecords
+				? [
+						{
+							name: "records",
+							modules: true,
+							script: RECORDS_WORKER,
+						},
+					]
+				: []),
+		],
+	} as ConstructorParameters<typeof Miniflare>[0];
+}
+
+/** `alchemy`: the commit it is built for, as Alchemy builds it. */
+export async function startBuiltWorker(
+	port: number,
+	first: WorkerSettings,
+	alchemy?: string,
+) {
+	/** Relative to stack/: what `--state` of the scripts takes. */
+	const state = `.smoke/built-${randomUUID()}`;
+	let served: Served;
+	/** Requests the Worker sent, as "METHOD origin/path". */
+	const egress: string[] = [];
+	/** Lines the Worker wrote to its console. */
+	const lines: string[] = [];
+	/** Analytics Engine data points captured when settings.captureRecords is true. */
+	const dataPoints: RecordedDataPoint[] = [];
+	const read = streamReader(lines, dataPoints);
+
+	const options = (settings: WorkerSettings) =>
+		miniflareOptions({ port, state, served, egress, read }, settings);
 
 	let settings = first;
 	let miniflare: Miniflare | undefined;

@@ -6,40 +6,49 @@ export function assertOutboundEnabled() {
 	if (env.OUTBOUND_ENABLED !== "true")
 		throw new SourcePolicyError("Outbound requests are disabled");
 }
+function reservedIpv4Leading(a: number, b: number): boolean {
+	return (
+		a === 0 ||
+		a === 10 ||
+		a === 127 ||
+		a >= 224 ||
+		(a === 100 && b >= 64 && b <= 127) ||
+		(a === 169 && b === 254) ||
+		(a === 172 && b >= 16 && b <= 31)
+	);
+}
+function reservedIpv4Documentation(a: number, b: number, c: number): boolean {
+	return (
+		(a === 192 &&
+			(b === 168 ||
+				(b === 0 && (c === 0 || c === 2)) ||
+				(b === 88 && c === 99))) ||
+		(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+		(a === 203 && b === 0 && c === 113)
+	);
+}
+function publicIpv4(address: string): boolean {
+	const [a, b, c] = address.split(".").map(Number);
+	return !(reservedIpv4Leading(a, b) || reservedIpv4Documentation(a, b, c));
+}
+function publicIpv6(address: string): boolean {
+	const [first, second] = address
+		.toLowerCase()
+		.split(":")
+		.map((part) => Number.parseInt(part || "0", 16));
+	// Global unicast only; excludes mapped/NAT64/local/link-local addresses,
+	// 6to4 private-address tunnels, protocol assignments and documentation.
+	return (
+		first >= 0x2000 &&
+		first <= 0x3fff &&
+		first !== 0x2002 &&
+		!(first === 0x2001 && (second < 0x200 || second === 0xdb8)) &&
+		!(first === 0x3fff && second < 0x1000)
+	);
+}
 function publicAddress(address: string): boolean {
-	if (isIP(address) === 4) {
-		const [a, b, c] = address.split(".").map(Number);
-		return !(
-			a === 0 ||
-			a === 10 ||
-			a === 127 ||
-			a >= 224 ||
-			(a === 100 && b >= 64 && b <= 127) ||
-			(a === 169 && b === 254) ||
-			(a === 172 && b >= 16 && b <= 31) ||
-			(a === 192 &&
-				(b === 168 ||
-					(b === 0 && (c === 0 || c === 2)) ||
-					(b === 88 && c === 99))) ||
-			(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
-			(a === 203 && b === 0 && c === 113)
-		);
-	}
-	if (isIP(address) === 6) {
-		const [first, second] = address
-			.toLowerCase()
-			.split(":")
-			.map((part) => Number.parseInt(part || "0", 16));
-		// Global unicast only; excludes mapped/NAT64/local/link-local addresses,
-		// 6to4 private-address tunnels, protocol assignments and documentation.
-		return (
-			first >= 0x2000 &&
-			first <= 0x3fff &&
-			first !== 0x2002 &&
-			!(first === 0x2001 && (second < 0x200 || second === 0xdb8)) &&
-			!(first === 0x3fff && second < 0x1000)
-		);
-	}
+	if (isIP(address) === 4) return publicIpv4(address);
+	if (isIP(address) === 6) return publicIpv6(address);
 	return false;
 }
 function sourceUrl(value: string): URL {
