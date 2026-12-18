@@ -226,8 +226,54 @@ export function cut(text: string, most: number): string {
 	return `${line.slice(0, at > most / 2 ? at : most - 1).replace(/[\s,;:.]+$/, "")}…`;
 }
 
-/** What an item's page is called: its address, its file number, or its board. */
+/** What an item's card links with: its address, its file number, or its board. */
 export const placeOf = (item: Item) =>
 	item.address ??
 	item.caseNumber ??
 	(item.parcel ? `Parcel ${item.parcel}` : `Matter before the ${item.board}`);
+
+/** Whether a line says anything: a request of "." or "…" does not. */
+const says = (line: string) => /[\p{L}\p{N}]/u.test(line);
+
+/** What names a matter that has no address of its own: its file number, parcel or board. */
+const unplaced = (item: Item) => placeOf({ ...item, address: null });
+
+/**
+ * What names an item's page in its `<title>`. An address is shared by every
+ * matter at it, and "Town-wide" by every matter that has none, so the line also
+ * says which matter: its file number, or the start of its request.
+ */
+export function nameOf(item: Item): string {
+	const matter = (most: number) =>
+		cut(item.request.replace(/\.\s*$/, ""), most);
+	if (!item.address || item.address === "Town-wide") {
+		const subject = matter(80);
+		return says(subject) ? subject : unplaced(item);
+	}
+	const where = cut(item.address, 40);
+	if (item.caseNumber) return `${where} (${item.caseNumber})`;
+	const subject = matter(45);
+	return says(subject) ? `${where}: ${subject}` : where;
+}
+
+/** Words that end a cut heading badly: "as an…" reads broken. */
+const LOOSE = /\s+(?:a|an|and|as|at|by|for|from|in|of|on|or|the|to|with)$/i;
+
+/**
+ * What heads an item's page, its `<h1>`. An address stays as it was (with its
+ * file number, if any); a matter without one is named by a short subject, since
+ * the town is already linked above the heading.
+ */
+export function headingOf(item: Item): string {
+	const named = (name: string) => `${name}, ${item.town}, CT`;
+	if (item.address && item.address !== "Town-wide")
+		return named(
+			`${item.address}${item.caseNumber ? ` (${item.caseNumber})` : ""}`,
+		);
+	const line = item.request.replace(/\s+/g, " ").trim().replace(/\.$/, "");
+	if (line.length <= 45) return says(line) ? line : named(unplaced(item));
+	let head = cut(line, 45).replace(/…$/, "");
+	while (LOOSE.test(head))
+		head = head.replace(LOOSE, "").replace(/[\s,;:.]+$/, "");
+	return says(head) ? `${head}…` : named(unplaced(item));
+}

@@ -294,7 +294,9 @@ The run is green and the domain is on the new Worker. Read, and record:
 2. The read at the top: `-> Worker civic-docket-production`; the block `on`; `cutover: finished; …`.
 3. `APP_RELEASE=<merge commit> bun run check:production https://civicobservatory.com release` from another machine.
 4. The Worker's bindings (`cf "/accounts/$ACCOUNT/workers/scripts/civic-docket-production/settings" | jq '.result.bindings[] | {name, type, namespace_id, simple}'`):
-   `DB`, `REQUEST_RECORDS`, `SIGNUP_CLIENT_KEY` (`secret_text`), `LIMIT_CALLS` (860301, 60 in 60 s), `APP_ENV`, `APP_RELEASE` and
+   `DB`, `REQUEST_RECORDS`, `SIGNUP_CLIENT_KEY` (`secret_text`), `LIMIT_CALLS` (860301, 60 in 60 s), `APP_ENV`, `APP_RELEASE`,
+   `ASSETS` (the static files) and five plain-text values that Alchemy adds, `ALCHEMY_CLOUDFLARE_ACCOUNT_ID`, `ALCHEMY_PHASE`,
+   `ALCHEMY_STACK_NAME`, `ALCHEMY_STAGE` and `ALCHEMY_WORKER_NAME` (none is secret, and the site never returns them), and
    nothing else. `…/subdomain` says both `false`.
 5. `bun run report --stage production`: sign-up closed, 0 sign-ups.
 6. A browser: home, a filter, an item, its town, method, privacy: no console error. A phone.
