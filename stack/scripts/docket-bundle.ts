@@ -32,6 +32,11 @@ const string = (most: number): Check => {
 		value.length <= most &&
 		!/\p{Cc}/u.test(value.replace(/[\t\n]/g, ""));
 };
+/** A line that says something: a request of "." or "…" names nothing. */
+const withLetter =
+	(check: Check): Check =>
+	(value) =>
+		check(value) && /\p{L}/u.test(String(value));
 const orNull =
 	(check: Check): Check =>
 	(value) =>
@@ -132,7 +137,7 @@ const ITEM: Shape = {
 	parcel: field(orNull(string(300))),
 	applicant_display: field(orNull(string(300))),
 	owner_display: field(orNull(string(300))),
-	request: field(string(2000)),
+	request: field(withLetter(string(2000))),
 	status: field(oneOf(STATUSES)),
 	status_label: field(string(200)),
 	outcome: field(string(2000)),
