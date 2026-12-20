@@ -189,37 +189,56 @@ export function getCoverageAlerts(
 		return a.municipalityName.localeCompare(b.municipalityName);
 	});
 }
-function matchesFilters(
+function matchesSearchFilter(
 	row: CoverageDashboardRow,
 	filters: CoverageDashboardFilters,
 ) {
 	const search = filters.search?.trim().toLowerCase();
-	if (
-		search &&
-		![
-			row.municipality.name,
-			row.municipality.state,
-			row.municipality.platform,
-			row.health.state,
-		].some((value) => value.toLowerCase().includes(search))
-	) {
-		return false;
-	}
+	if (!search) return true;
+	return [
+		row.municipality.name,
+		row.municipality.state,
+		row.municipality.platform,
+		row.health.state,
+	].some((value) => value.toLowerCase().includes(search));
+}
+function matchesStateFilter(
+	row: CoverageDashboardRow,
+	filters: CoverageDashboardFilters,
+) {
 	if (filters.state?.trim() && filters.state !== "all") {
 		if (row.municipality.state !== filters.state) return false;
 	}
+	return true;
+}
+function matchesActivityFilter(
+	row: CoverageDashboardRow,
+	filters: CoverageDashboardFilters,
+) {
 	if (filters.activity === "active" && !row.municipality.isActive) {
 		return false;
 	}
 	if (filters.activity === "inactive" && row.municipality.isActive) {
 		return false;
 	}
+	return true;
+}
+function matchesVerificationFilter(
+	row: CoverageDashboardRow,
+	filters: CoverageDashboardFilters,
+) {
 	if (filters.verification === "verified" && !row.municipality.isVerified) {
 		return false;
 	}
 	if (filters.verification === "unverified" && row.municipality.isVerified) {
 		return false;
 	}
+	return true;
+}
+function matchesHealthAndPlatformFilter(
+	row: CoverageDashboardRow,
+	filters: CoverageDashboardFilters,
+) {
 	if (
 		filters.healthState &&
 		filters.healthState !== "all" &&
@@ -234,6 +253,12 @@ function matchesFilters(
 	) {
 		return false;
 	}
+	return true;
+}
+function matchesFreshnessFilter(
+	row: CoverageDashboardRow,
+	filters: CoverageDashboardFilters,
+) {
 	if (filters.freshness && filters.freshness !== "all") {
 		if (filters.freshness === "never" && row.health.freshness.lastScrapedAt) {
 			return false;
@@ -248,13 +273,34 @@ function matchesFilters(
 			return false;
 		}
 	}
+	return true;
+}
+function matchesFailureFilter(
+	row: CoverageDashboardRow,
+	filters: CoverageDashboardFilters,
+) {
 	if (filters.failure === "has-failure" && !hasFailure(row)) {
 		return false;
 	}
 	if (filters.failure === "none" && hasFailure(row)) {
 		return false;
 	}
-	return matchesCoverageFilter(row, filters.coverage ?? "all");
+	return true;
+}
+function matchesFilters(
+	row: CoverageDashboardRow,
+	filters: CoverageDashboardFilters,
+) {
+	return (
+		matchesSearchFilter(row, filters) &&
+		matchesStateFilter(row, filters) &&
+		matchesActivityFilter(row, filters) &&
+		matchesVerificationFilter(row, filters) &&
+		matchesHealthAndPlatformFilter(row, filters) &&
+		matchesFreshnessFilter(row, filters) &&
+		matchesFailureFilter(row, filters) &&
+		matchesCoverageFilter(row, filters.coverage ?? "all")
+	);
 }
 function matchesCoverageFilter(
 	row: CoverageDashboardRow,

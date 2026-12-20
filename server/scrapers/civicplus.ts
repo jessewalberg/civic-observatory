@@ -1,10 +1,15 @@
 import * as cheerio from "cheerio";
-import type { AnyNode, Element } from "domhandler";
+import type { Element } from "domhandler";
+import {
+	appendNextPage,
+	collectMeetings,
+	httpFailureResult,
+	type ScrapeAccumulator,
+} from "./scrapeSupport";
 import type {
 	ScrapedMeeting,
 	Scraper,
 	ScraperConfig,
-	ScraperError,
 	ScraperResult,
 } from "./types";
 import {
@@ -55,127 +60,78 @@ const BOARD_SELECTORS = {
 	meetingDate: "td:nth-child(2), .meeting-date",
 	documentLink: "a[href*='.pdf'], a.agenda-link, a.minutes-link",
 };
+function scrapeMeetingElements(
+	$: cheerio.CheerioAPI,
+	url: string,
+	selectors: Selectors,
+	acc: ScrapeAccumulator,
+): void {
+	const meetingElements = $(selectors.meetingList);
+	acc.stats.found = meetingElements.length;
+	if (acc.stats.found > 0) {
+		collectMeetings(
+			meetingElements,
+			(node) => extractMeeting($, node, url, selectors),
+			url,
+			acc,
+		);
+		return;
+	}
+	// Try alternative selectors if primary failed
+	const altSelectors = tryAlternativeSelectors($);
+	if (!altSelectors) return;
+	const altElements = $(altSelectors.meetingList);
+	if (altElements.length === 0) return;
+	acc.stats.found = altElements.length;
+	collectMeetings(
+		altElements,
+		(node) => extractMeeting($, node, url, altSelectors),
+		url,
+		acc,
+	);
+}
 export const civicplusScraper: Scraper = {
 	platform: "civicplus",
 	canHandle(url: string): boolean {
 		return CIVICPLUS_PATTERNS.some((pattern) => pattern.test(url));
 	},
 	async scrape(url: string, config?: ScraperConfig): Promise<ScraperResult> {
-		const meetings: ScrapedMeeting[] = [];
-		const errors: ScraperError[] = [];
-		const stats = { found: 0, new: 0, skipped: 0, failed: 0 };
+		const acc: ScrapeAccumulator = {
+			meetings: [],
+			errors: [],
+			stats: { found: 0, new: 0, skipped: 0, failed: 0 },
+		};
 		try {
 			// Fetch the page
 			const response = await fetchWithRetry(url);
 			if (!response.ok) {
-				return {
-					success: false,
-					meetings: [],
-					errors: [
-						{
-							message: `HTTP ${response.status}: ${response.statusText}`,
-							url,
-							code: "network",
-							timestamp: Date.now(),
-						},
-					],
-					stats,
-				};
+				return httpFailureResult(response, url, acc.stats);
 			}
 			const html = await response.text();
 			const $ = cheerio.load(html);
 			// Determine which selectors to use
 			const selectors = detectSelectors($, url, config);
-			// Extract meetings
-			const meetingElements = $(selectors.meetingList);
-			stats.found = meetingElements.length;
-			if (stats.found === 0) {
-				// Try alternative selectors if primary failed
-				const altSelectors = tryAlternativeSelectors($);
-				if (altSelectors) {
-					const altElements = $(altSelectors.meetingList);
-					if (altElements.length > 0) {
-						stats.found = altElements.length;
-						altElements.each((_, node) => {
-							try {
-								if (!isElement(node)) return;
-								const meeting = extractMeeting($, node, url, altSelectors);
-								if (meeting) {
-									meetings.push(meeting);
-									stats.new++;
-								} else {
-									stats.skipped++;
-								}
-							} catch (error) {
-								stats.failed++;
-								errors.push({
-									message:
-										error instanceof Error
-											? error.message
-											: "Failed to extract meeting",
-									url,
-									code: "parse",
-									timestamp: Date.now(),
-								});
-							}
-						});
-					}
-				}
-			} else {
-				meetingElements.each((_, node) => {
-					try {
-						if (!isElement(node)) return;
-						const meeting = extractMeeting($, node, url, selectors);
-						if (meeting) {
-							meetings.push(meeting);
-							stats.new++;
-						} else {
-							stats.skipped++;
-						}
-					} catch (error) {
-						stats.failed++;
-						errors.push({
-							message:
-								error instanceof Error
-									? error.message
-									: "Failed to extract meeting",
-							url,
-							code: "parse",
-							timestamp: Date.now(),
-						});
-					}
-				});
-			}
+			// Extract meetings (falling back to alternative selector sets)
+			scrapeMeetingElements($, url, selectors, acc);
 			// Handle pagination if present
 			const nextPage = findNextPage($, url);
-			if (nextPage && meetings.length > 0) {
-				try {
-					const nextResult = await this.scrape(nextPage, config);
-					meetings.push(...nextResult.meetings);
-					errors.push(...nextResult.errors);
-					stats.found += nextResult.stats.found;
-					stats.new += nextResult.stats.new;
-					stats.skipped += nextResult.stats.skipped;
-					stats.failed += nextResult.stats.failed;
-				} catch (error) {
-					errors.push({
-						message: `Pagination failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-						url: nextPage,
-						code: "network",
-						timestamp: Date.now(),
-					});
-				}
+			if (nextPage && acc.meetings.length > 0) {
+				await appendNextPage(
+					nextPage,
+					(page) => this.scrape(page, config),
+					acc,
+				);
 			}
 			return {
 				success: true,
-				meetings,
-				errors,
-				stats,
+				meetings: acc.meetings,
+				errors: acc.errors,
+				stats: acc.stats,
 			};
 		} catch (error) {
 			return {
 				success: false,
-				meetings,
+				meetings: acc.meetings,
 				errors: [
 					{
 						message: error instanceof Error ? error.message : "Unknown error",
@@ -184,7 +140,7 @@ export const civicplusScraper: Scraper = {
 						timestamp: Date.now(),
 					},
 				],
-				stats,
+				stats: acc.stats,
 			};
 		}
 	},
@@ -252,12 +208,6 @@ interface Selectors {
 	meetingTitle: string;
 	meetingDate: string;
 	documentLink: string;
-}
-/**
- * Type guard to check if a node is an Element
- */
-function isElement(node: AnyNode): node is Element {
-	return node.type === "tag";
 }
 /**
  * Detect which selectors to use based on page structure

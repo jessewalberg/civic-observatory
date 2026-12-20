@@ -2,14 +2,31 @@ import { z } from "zod";
 import { internal } from "../../api";
 import { sql } from "../../database";
 import { entityId } from "../../id";
-import { getCurrentUser, requireAdmin } from "../../lib/auth";
-import { createMeetingSlug, createMunicipalitySlug } from "../../lib/seoSlugs";
-import type { Doc, Id } from "../../model";
+import { getCurrentUser } from "../../lib/auth";
+import type { Id } from "../../model";
+import { defineWrite, privateWrite } from "../../procedure";
 import {
-	defineWrite,
-	privateWrite,
-	type ServiceContext,
-} from "../../procedure";
+	collectRequeueCandidates,
+	type RequeueFailure,
+	requeueSelected,
+	requeueStuck,
+} from "./bulkRequeue";
+import {
+	assertNoDuplicateContent,
+	createUniqueMeetingSlug,
+	findScrapeDuplicate,
+	generateContentHash,
+	getFinalSummaryForMeeting,
+	recordMeetingUploadUsage,
+	requireAdminUser,
+	statusValidator,
+	summarizeArgsForMeeting,
+} from "./mutationHelpers";
+import {
+	hasAnySourceFor,
+	type RepairCounter,
+	repairMeeting,
+} from "./repairMeeting";
 
 // Meeting type validator
 const meetingTypeValidator = z.union([
@@ -19,14 +36,6 @@ const meetingTypeValidator = z.union([
 	z.literal("zoning_board"),
 	z.literal("budget_committee"),
 	z.literal("other"),
-]);
-// Status validator
-const statusValidator = z.union([
-	z.literal("pending"),
-	z.literal("processing"),
-	z.literal("summarized"),
-	z.literal("failed"),
-	z.literal("skipped"),
 ]);
 // ═══════════════════════════════════════════════════════════════
 // CREATE - New meeting from user upload
@@ -70,14 +79,7 @@ export const create = defineWrite({
 		}
 		// Check for duplicate content
 		if (contentHash) {
-			const existing = await ctx.data
-				.select("meetings")
-				.orderBy(["contentHash", "_creationTime", "_id"])
-				.where("contentHash", "=", contentHash)
-				.one();
-			if (existing && existing.municipalityId === args.municipalityId) {
-				throw new Error("A meeting with this content already exists");
-			}
+			await assertNoDuplicateContent(ctx, contentHash, args.municipalityId);
 		}
 		const now = Date.now();
 		const slug = await createUniqueMeetingSlug(ctx, {
@@ -104,35 +106,7 @@ export const create = defineWrite({
 			updatedAt: now,
 		});
 		// Record usage (monthly window for uploads)
-		const windowStart = getMonthStart();
-		const existingUsage = await ctx.data
-			.select("usageRecords")
-			.orderBy([
-				"userId",
-				"action",
-				"windowType",
-				"windowStart",
-				"_creationTime",
-				"_id",
-			])
-			.where("userId", "=", user._id)
-			.where("action", "=", "meeting_upload")
-			.where("windowType", "=", "month")
-			.where("windowStart", "=", windowStart)
-			.one();
-		if (existingUsage) {
-			await ctx.data.update(existingUsage._id, {
-				count: existingUsage.count + 1,
-			});
-		} else {
-			await ctx.data.add("usageRecords", {
-				userId: user._id,
-				action: "meeting_upload",
-				windowType: "month",
-				windowStart,
-				count: 1,
-			});
-		}
+		await recordMeetingUploadUsage(ctx, user._id);
 		const hasContentSource = Boolean(
 			args.rawContent?.trim() || args.documentId || args.sourceUrl?.trim(),
 		);
@@ -201,37 +175,8 @@ export const createFromScrape = privateWrite({
 		scrapeJobId: entityId("scrapeJobs"),
 	},
 	handler: async (ctx, args) => {
-		// Check for existing meeting with same source URL
-		const existingByUrl = await ctx.data
-			.select("meetings")
-			.where(sql.eq(sql.column("sourceUrl"), args.sourceUrl))
-			.one();
-		if (existingByUrl) {
-			// Already exists, skip
-			return {
-				status: "skipped" as const,
-				reason: "duplicate_url",
-				meetingId: existingByUrl._id,
-			};
-		}
-		// Check for duplicate content hash
-		if (args.contentHash) {
-			const existingByHash = await ctx.data
-				.select("meetings")
-				.orderBy(["contentHash", "_creationTime", "_id"])
-				.where("contentHash", "=", args.contentHash)
-				.one();
-			if (
-				existingByHash &&
-				existingByHash.municipalityId === args.municipalityId
-			) {
-				return {
-					status: "skipped" as const,
-					reason: "duplicate_content",
-					meetingId: existingByHash._id,
-				};
-			}
-		}
+		const duplicate = await findScrapeDuplicate(ctx, args);
+		if (duplicate) return duplicate;
 		const now = Date.now();
 		const municipality = await ctx.data.find(args.municipalityId);
 		if (!municipality) {
@@ -364,11 +309,7 @@ export const adminRequeueMeeting = defineWrite({
 		if (existingSummary) {
 			throw new Error("Meeting already has a summary");
 		}
-		if (
-			(!meeting.rawContent || meeting.rawContent.trim().length === 0) &&
-			(!meeting.sourceUrl || meeting.sourceUrl.trim().length === 0) &&
-			!meeting.documentId
-		) {
+		if (!hasAnySourceFor(meeting)) {
 			throw new Error("Meeting has no available content source");
 		}
 		await ctx.data.update(args.meetingId, {
@@ -407,59 +348,15 @@ export const adminRequeueMunicipalityCandidates = defineWrite({
 			.where("municipalityId", "=", args.municipalityId)
 			.direction("desc")
 			.all();
-		const candidates: Array<(typeof meetings)[number]> = [];
-		for (const meeting of meetings) {
-			if (!isRequeueStatus(meeting.status)) {
-				continue;
-			}
-			if (!meeting.sourceUrl || meeting.sourceUrl.trim().length === 0) {
-				continue;
-			}
-			const meetingsPageUrl = municipality.meetingsPageUrl;
-			const sourceEqualsMeetingsPage = meetingsPageUrl
-				? normalizeUrl(meeting.sourceUrl) === normalizeUrl(meetingsPageUrl)
-				: false;
-			if (!isLikelyDocumentUrl(meeting.sourceUrl) && sourceEqualsMeetingsPage) {
-				continue;
-			}
-			const existingSummary = await getFinalSummaryForMeeting(ctx, meeting._id);
-			if (existingSummary) {
-				continue;
-			}
-			candidates.push(meeting);
-		}
+		const candidates = await collectRequeueCandidates(
+			ctx,
+			municipality,
+			meetings,
+		);
 		const selected = candidates.slice(0, limit);
-		const failures: Array<{
-			id: Id<"meetings">;
-			title: string;
-			error: string;
-		}> = [];
-		let requeuedCount = 0;
-		if (!dryRun) {
-			for (const meeting of selected) {
-				try {
-					await ctx.data.update(meeting._id, {
-						status: "pending",
-						processingError: undefined,
-						updatedAt: Date.now(),
-					});
-					await ctx.jobs.enqueue(
-						0,
-						internal.functions.ai.summarize.summarizeMeeting,
-						summarizeArgsForMeeting(meeting._id, meeting.meetingDate),
-					);
-					requeuedCount++;
-				} catch (error) {
-					const message =
-						error instanceof Error ? error.message : "Unknown requeue error";
-					failures.push({
-						id: meeting._id,
-						title: meeting.title,
-						error: message,
-					});
-				}
-			}
-		}
+		const { requeuedCount, failures } = dryRun
+			? { requeuedCount: 0, failures: [] as RequeueFailure[] }
+			: await requeueSelected(ctx, selected);
 		return {
 			dryRun,
 			scannedMeetings: meetings.length,
@@ -511,40 +408,7 @@ export const adminUnstickMunicipalityProcessing = defineWrite({
 		const selected = processing
 			.filter((m) => (m.updatedAt ?? m.createdAt) <= cutoff)
 			.slice(0, limit);
-		let requeued = 0;
-		const failures: Array<{
-			id: Id<"meetings">;
-			title: string;
-			error: string;
-		}> = [];
-		for (const meeting of selected) {
-			try {
-				const existingSummary = await getFinalSummaryForMeeting(
-					ctx,
-					meeting._id,
-				);
-				if (existingSummary) {
-					continue;
-				}
-				await ctx.data.update(meeting._id, {
-					status: "pending",
-					processingError: undefined,
-					updatedAt: Date.now(),
-				});
-				await ctx.jobs.enqueue(
-					0,
-					internal.functions.ai.summarize.summarizeMeeting,
-					summarizeArgsForMeeting(meeting._id, meeting.meetingDate),
-				);
-				requeued++;
-			} catch (error) {
-				failures.push({
-					id: meeting._id,
-					title: meeting.title,
-					error: error instanceof Error ? error.message : "Unknown error",
-				});
-			}
-		}
+		const { requeued, failures } = await requeueStuck(ctx, selected);
 		return {
 			processingCount: processing.length,
 			selectedCount: selected.length,
@@ -589,12 +453,14 @@ export const adminRepairMunicipalityData = defineWrite({
 			.where("municipalityId", "=", args.municipalityId)
 			.direction("desc")
 			.limit(limit);
-		let normalizedToSummarized = 0;
-		let resetStaleProcessing = 0;
-		let repairedInvalidSummarized = 0;
-		let requeuedFailedOrSkipped = 0;
-		let ensuredPendingQueued = 0;
-		let skippedNoSource = 0;
+		const counts: Record<RepairCounter, number> = {
+			normalizedToSummarized: 0,
+			resetStaleProcessing: 0,
+			repairedInvalidSummarized: 0,
+			requeuedFailedOrSkipped: 0,
+			ensuredPendingQueued: 0,
+			skippedNoSource: 0,
+		};
 		const failures: Array<{
 			id: Id<"meetings">;
 			title: string;
@@ -602,90 +468,8 @@ export const adminRepairMunicipalityData = defineWrite({
 		}> = [];
 		for (const meeting of meetings) {
 			try {
-				const summary = await getFinalSummaryForMeeting(ctx, meeting._id);
-				const hasSummary = Boolean(summary);
-				const hasAnySource =
-					(meeting.rawContent?.trim().length ?? 0) > 0 ||
-					(meeting.sourceUrl?.trim().length ?? 0) > 0 ||
-					Boolean(meeting.documentId);
-				const isStaleProcessing =
-					meeting.status === "processing" &&
-					(meeting.updatedAt ?? meeting.createdAt) <= cutoff;
-				if (hasSummary) {
-					if (meeting.status !== "summarized") {
-						await ctx.data.update(meeting._id, {
-							status: "summarized",
-							processingError: undefined,
-							updatedAt: Date.now(),
-						});
-						normalizedToSummarized++;
-					}
-					continue;
-				}
-				// Status says summarized but summary row is missing: repair and retry.
-				if (meeting.status === "summarized") {
-					if (!hasAnySource) {
-						skippedNoSource++;
-						continue;
-					}
-					await ctx.data.update(meeting._id, {
-						status: "pending",
-						processingError: undefined,
-						updatedAt: Date.now(),
-					});
-					await ctx.jobs.enqueue(
-						0,
-						internal.functions.ai.summarize.summarizeMeeting,
-						summarizeArgsForMeeting(meeting._id, meeting.meetingDate),
-					);
-					repairedInvalidSummarized++;
-					continue;
-				}
-				if (isStaleProcessing) {
-					if (!hasAnySource) {
-						skippedNoSource++;
-						continue;
-					}
-					await ctx.data.update(meeting._id, {
-						status: "pending",
-						processingError: undefined,
-						updatedAt: Date.now(),
-					});
-					await ctx.jobs.enqueue(
-						0,
-						internal.functions.ai.summarize.summarizeMeeting,
-						summarizeArgsForMeeting(meeting._id, meeting.meetingDate),
-					);
-					resetStaleProcessing++;
-					continue;
-				}
-				if (meeting.status === "failed" || meeting.status === "skipped") {
-					if (!hasAnySource) {
-						skippedNoSource++;
-						continue;
-					}
-					await ctx.data.update(meeting._id, {
-						status: "pending",
-						processingError: undefined,
-						updatedAt: Date.now(),
-					});
-					await ctx.jobs.enqueue(
-						0,
-						internal.functions.ai.summarize.summarizeMeeting,
-						summarizeArgsForMeeting(meeting._id, meeting.meetingDate),
-					);
-					requeuedFailedOrSkipped++;
-					continue;
-				}
-				// Ensure pending items are actually queued at least once.
-				if (meeting.status === "pending" && hasAnySource) {
-					await ctx.jobs.enqueue(
-						0,
-						internal.functions.ai.summarize.summarizeMeeting,
-						summarizeArgsForMeeting(meeting._id, meeting.meetingDate),
-					);
-					ensuredPendingQueued++;
-				}
+				const outcome = await repairMeeting(ctx, meeting, cutoff);
+				if (outcome) counts[outcome]++;
 			} catch (error) {
 				failures.push({
 					id: meeting._id,
@@ -698,121 +482,14 @@ export const adminRepairMunicipalityData = defineWrite({
 			municipalityId: args.municipalityId,
 			scanned: meetings.length,
 			staleProcessingMinutes: staleMinutes,
-			normalizedToSummarized,
-			repairedInvalidSummarized,
-			resetStaleProcessing,
-			requeuedFailedOrSkipped,
-			ensuredPendingQueued,
-			skippedNoSource,
+			normalizedToSummarized: counts.normalizedToSummarized,
+			repairedInvalidSummarized: counts.repairedInvalidSummarized,
+			resetStaleProcessing: counts.resetStaleProcessing,
+			requeuedFailedOrSkipped: counts.requeuedFailedOrSkipped,
+			ensuredPendingQueued: counts.ensuredPendingQueued,
+			skippedNoSource: counts.skippedNoSource,
 			failedCount: failures.length,
 			failures: failures.slice(0, 25),
 		};
 	},
 });
-// ═══════════════════════════════════════════════════════════════
-// Helper: Generate content hash
-// ═══════════════════════════════════════════════════════════════
-async function generateContentHash(content: string): Promise<string> {
-	// Simple hash for now - normalize whitespace and create basic hash
-	const normalized = content.trim().replace(/\s+/g, " ").toLowerCase();
-	// Simple string hash (in production, use crypto.subtle.digest)
-	let hash = 0;
-	for (let i = 0; i < normalized.length; i++) {
-		const char = normalized.charCodeAt(i);
-		hash = (hash << 5) - hash + char;
-		hash = hash & hash; // Convert to 32bit integer
-	}
-	return `hash_${Math.abs(hash).toString(16)}`;
-}
-async function createUniqueMeetingSlug(
-	ctx: ServiceContext,
-	{
-		municipality,
-		title,
-		meetingDate,
-		currentId,
-	}: {
-		municipality: Doc<"municipalities">;
-		title: string;
-		meetingDate: number;
-		currentId?: Id<"meetings">;
-	},
-): Promise<string> {
-	const municipalitySlug =
-		municipality.slug ??
-		createMunicipalitySlug({
-			name: municipality.name,
-			state: municipality.state,
-		});
-	const baseSlug = createMeetingSlug({
-		municipalitySlug,
-		title,
-		meetingDate,
-	});
-	let candidate = baseSlug;
-	let suffix = 2;
-	while (true) {
-		const existing = await ctx.data
-			.select("meetings")
-			.orderBy(["slug", "_creationTime", "_id"])
-			.where("slug", "=", candidate)
-			.one();
-		if (!existing || existing._id === currentId) {
-			return candidate;
-		}
-		candidate = `${baseSlug}-${suffix}`;
-		suffix++;
-	}
-}
-// ═══════════════════════════════════════════════════════════════
-// Helper: Get start of current month
-// ═══════════════════════════════════════════════════════════════
-function getMonthStart(): number {
-	const now = new Date();
-	return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
-}
-async function requireAdminUser(ctx: ServiceContext) {
-	// Identity-first admin check via the shared bridge.
-	return await requireAdmin(ctx, "Admin access required");
-}
-function isRequeueStatus(
-	status: "pending" | "processing" | "summarized" | "failed" | "skipped",
-) {
-	return status === "failed" || status === "skipped";
-}
-function summarizeArgsForMeeting(
-	meetingId: Id<"meetings">,
-	meetingDate: number,
-) {
-	return {
-		meetingId,
-		kind: meetingDate > Date.now() ? "agenda_preview" : "summary",
-	} as const;
-}
-async function getFinalSummaryForMeeting(
-	ctx: ServiceContext,
-	meetingId: Id<"meetings">,
-) {
-	const summaries = await ctx.data
-		.select("summaries")
-		.orderBy(["meetingId", "_creationTime", "_id"])
-		.where("meetingId", "=", meetingId)
-		.all();
-	return summaries.find((summary) => (summary.kind ?? "summary") === "summary");
-}
-function normalizeUrl(url: string): string {
-	try {
-		const parsed = new URL(url);
-		const path = parsed.pathname.replace(/\/+$/, "") || "/";
-		return `${parsed.protocol}//${parsed.host.toLowerCase()}${path}${parsed.search}`;
-	} catch {
-		return url.toLowerCase().trim();
-	}
-}
-function isLikelyDocumentUrl(url: string): boolean {
-	return (
-		/\.pdf(\?|#|$)/i.test(url) ||
-		/\/ViewFile/i.test(url) ||
-		/\/View\.ashx/i.test(url)
-	);
-}

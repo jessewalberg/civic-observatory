@@ -95,6 +95,82 @@ const monthNames: Record<string, number> = {
 	december: 11,
 	dec: 11,
 };
+type DateParts = { year: number; month: number; day: number };
+function monthIndex(name: string): number {
+	return monthNames[name] ?? -1;
+}
+/** Convert a regex match for the pattern at `index` into date parts. */
+function extractDateParts(
+	index: number,
+	match: RegExpMatchArray,
+): DateParts | null {
+	// ISO format: YYYY-MM-DD
+	if (index === 0) {
+		return {
+			year: parseInt(match[1], 10),
+			month: parseInt(match[2], 10) - 1,
+			day: parseInt(match[3], 10),
+		};
+	}
+	// US format: MM/DD/YYYY or MM-DD-YYYY, or dot format with 4-digit year
+	if (index === 1 || index === 2 || index === 4) {
+		return {
+			month: parseInt(match[1], 10) - 1,
+			day: parseInt(match[2], 10),
+			year: parseInt(match[3], 10),
+		};
+	}
+	// Dot format with 2-digit year: M.DD.YY
+	if (index === 3) {
+		const shortYear = parseInt(match[3], 10);
+		return {
+			month: parseInt(match[1], 10) - 1,
+			day: parseInt(match[2], 10),
+			year: shortYear >= 90 ? 1900 + shortYear : 2000 + shortYear,
+		};
+	}
+	return extractNamedMonthParts(index, match);
+}
+/** Patterns that spell the month out: long/medium, European and short formats. */
+function extractNamedMonthParts(
+	index: number,
+	match: RegExpMatchArray,
+): DateParts | null {
+	let month: number;
+	// Long/medium format: Month DD, YYYY
+	if (index === 5 || index === 6) {
+		month = monthIndex(match[1].toLowerCase());
+		if (month === -1) return null;
+		return { month, day: parseInt(match[2], 10), year: parseInt(match[3], 10) };
+	}
+	// European format: DD Month YYYY
+	if (index === 7) {
+		month = monthIndex(match[2].toLowerCase());
+		if (month === -1) return null;
+		return { month, day: parseInt(match[1], 10), year: parseInt(match[3], 10) };
+	}
+	// Short format without year: Mon DD (infer current year)
+	if (index === 8) {
+		month = monthIndex(match[1].toLowerCase().replace(/\.$/, ""));
+		if (month === -1) return null;
+		return {
+			month,
+			day: parseInt(match[2], 10),
+			year: new Date().getFullYear(),
+		};
+	}
+	return null;
+}
+function isReasonableDateParts({ year, month, day }: DateParts): boolean {
+	return (
+		year >= 1990 &&
+		year <= 2100 &&
+		month >= 0 &&
+		month <= 11 &&
+		day >= 1 &&
+		day <= 31
+	);
+}
 /**
  * Parse a date string into a timestamp
  * Handles various common date formats
@@ -115,75 +191,12 @@ export function parseDate(dateStr: string, _format?: string): number | null {
 		}
 	}
 	// Try pattern matching
-	for (const pattern of datePatterns) {
+	for (const [index, pattern] of datePatterns.entries()) {
 		const match = trimmed.match(pattern);
-		if (match) {
-			let year: number;
-			let month: number;
-			let day: number;
-			// ISO format: YYYY-MM-DD
-			if (pattern === datePatterns[0]) {
-				year = parseInt(match[1], 10);
-				month = parseInt(match[2], 10) - 1;
-				day = parseInt(match[3], 10);
-			}
-			// US format: MM/DD/YYYY or MM-DD-YYYY
-			else if (pattern === datePatterns[1] || pattern === datePatterns[2]) {
-				month = parseInt(match[1], 10) - 1;
-				day = parseInt(match[2], 10);
-				year = parseInt(match[3], 10);
-			}
-			// Dot format with 2-digit year: M.DD.YY
-			else if (pattern === datePatterns[3]) {
-				month = parseInt(match[1], 10) - 1;
-				day = parseInt(match[2], 10);
-				const shortYear = parseInt(match[3], 10);
-				year = shortYear >= 90 ? 1900 + shortYear : 2000 + shortYear;
-			}
-			// Dot format with 4-digit year: M.DD.YYYY
-			else if (pattern === datePatterns[4]) {
-				month = parseInt(match[1], 10) - 1;
-				day = parseInt(match[2], 10);
-				year = parseInt(match[3], 10);
-			}
-			// Long/medium format: Month DD, YYYY
-			else if (pattern === datePatterns[5] || pattern === datePatterns[6]) {
-				const monthStr = match[1].toLowerCase();
-				month = monthNames[monthStr] ?? -1;
-				if (month === -1) continue;
-				day = parseInt(match[2], 10);
-				year = parseInt(match[3], 10);
-			}
-			// European format: DD Month YYYY
-			else if (pattern === datePatterns[7]) {
-				day = parseInt(match[1], 10);
-				const monthStr = match[2].toLowerCase();
-				month = monthNames[monthStr] ?? -1;
-				if (month === -1) continue;
-				year = parseInt(match[3], 10);
-			}
-			// Short format without year: Mon DD (infer current year)
-			else if (pattern === datePatterns[8]) {
-				const monthStr = match[1].toLowerCase().replace(/\.$/, "");
-				month = monthNames[monthStr] ?? -1;
-				if (month === -1) continue;
-				day = parseInt(match[2], 10);
-				year = new Date().getFullYear();
-			} else {
-				continue;
-			}
-			// Validate parsed values
-			if (
-				year >= 1990 &&
-				year <= 2100 &&
-				month >= 0 &&
-				month <= 11 &&
-				day >= 1 &&
-				day <= 31
-			) {
-				const date = new Date(year, month, day);
-				return date.getTime();
-			}
+		if (!match) continue;
+		const parts = extractDateParts(index, match);
+		if (parts && isReasonableDateParts(parts)) {
+			return new Date(parts.year, parts.month, parts.day).getTime();
 		}
 	}
 	return null;

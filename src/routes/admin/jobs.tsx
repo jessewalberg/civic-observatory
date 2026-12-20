@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
+import { JobAttemptHistory } from "@/components/admin/jobs/JobAttemptHistory";
+import { JobRetryForm } from "@/components/admin/jobs/JobRetryForm";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useCommand, useRead } from "@/lib/data";
@@ -124,55 +126,16 @@ function Job({
 			<Button variant="outline" onClick={() => setExpanded(!expanded)}>
 				{expanded ? "Hide attempt history" : "Show attempt history"}
 			</Button>
-			{expanded && (
-				<ol className="my-3 space-y-3">
-					{attempts?.map((attempt) => (
-						<li key={attempt.attempt}>
-							<strong>
-								Attempt {attempt.attempt}: {attempt.state}
-							</strong>
-							<p className="break-all">{attempt.error}</p>
-							{attempt.reconciliation && (
-								<p>Reconciliation: {attempt.reconciliation}</p>
-							)}
-						</li>
-					))}
-				</ol>
-			)}
+			{expanded && <JobAttemptHistory attempts={attempts} />}
 			{(job.state === "failed" || job.state === "interrupted" || expired) && (
-				<form
-					className="mt-4 space-y-3"
-					onSubmit={(event) => {
-						event.preventDefault();
-						void requeue();
-					}}
-				>
-					<label className="block">
-						<input
-							type="checkbox"
-							checked={checked}
-							onChange={(event) => setChecked(event.target.checked)}
-						/>{" "}
-						I checked external provider results and this job is safe to replay.
-					</label>
-					<label className="block">
-						Reconciliation evidence (no credentials)
-						<textarea
-							className="block w-full rounded border bg-background p-2"
-							minLength={12}
-							maxLength={400}
-							required
-							value={note}
-							onChange={(event) => setNote(event.target.value)}
-						/>
-					</label>
-					<Button
-						type="submit"
-						disabled={!checked || note.trim().length < 12 || busy}
-					>
-						{busy ? "Queuing…" : "Retry reconciled job"}
-					</Button>
-				</form>
+				<JobRetryForm
+					checked={checked}
+					setChecked={setChecked}
+					note={note}
+					setNote={setNote}
+					busy={busy}
+					onRequeue={requeue}
+				/>
 			)}
 		</Card>
 	);

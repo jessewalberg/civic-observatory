@@ -1,15 +1,20 @@
 import * as cheerio from "cheerio";
-import type { AnyNode, Element } from "domhandler";
+import type { Element } from "domhandler";
 import {
 	extractLegistarSlug,
 	isLegistarUrl,
 	tryLegistarApi,
 } from "./legistarApi";
+import {
+	appendNextPage,
+	collectMeetings,
+	httpFailureResult,
+	type ScrapeAccumulator,
+} from "./scrapeSupport";
 import type {
 	ScrapedMeeting,
 	Scraper,
 	ScraperConfig,
-	ScraperError,
 	ScraperResult,
 } from "./types";
 import {
@@ -50,6 +55,20 @@ const LEGISTAR_SELECTORS = {
 	meetingDate: "td:nth-child(2), .meeting-date",
 	documentLink: "a[href*='View.ashx'], a[href*='Agenda'], a[href*='Minutes']",
 };
+async function tryLegistarFirst(url: string): Promise<ScraperResult | null> {
+	if (!isLegistarUrl(url)) return null;
+	const slug = extractLegistarSlug(url);
+	if (!slug) return null;
+	try {
+		const apiResult = await tryLegistarApi(slug);
+		if (apiResult && apiResult.meetings.length > 0) {
+			return apiResult;
+		}
+	} catch {
+		// Fall through to HTML scraping
+	}
+	return null;
+}
 export const granicusScraper: Scraper = {
 	platform: "granicus",
 	canHandle(url: string): boolean {
@@ -57,39 +76,18 @@ export const granicusScraper: Scraper = {
 	},
 	async scrape(url: string, config?: ScraperConfig): Promise<ScraperResult> {
 		// Try Legistar REST API first for legistar.com URLs
-		if (isLegistarUrl(url)) {
-			const slug = extractLegistarSlug(url);
-			if (slug) {
-				try {
-					const apiResult = await tryLegistarApi(slug);
-					if (apiResult && apiResult.meetings.length > 0) {
-						return apiResult;
-					}
-				} catch {
-					// Fall through to HTML scraping
-				}
-			}
-		}
-		const meetings: ScrapedMeeting[] = [];
-		const errors: ScraperError[] = [];
-		const stats = { found: 0, new: 0, skipped: 0, failed: 0 };
+		const legistarResult = await tryLegistarFirst(url);
+		if (legistarResult) return legistarResult;
+		const acc: ScrapeAccumulator = {
+			meetings: [],
+			errors: [],
+			stats: { found: 0, new: 0, skipped: 0, failed: 0 },
+		};
 		try {
 			// Fetch the page
 			const response = await fetchWithRetry(url);
 			if (!response.ok) {
-				return {
-					success: false,
-					meetings: [],
-					errors: [
-						{
-							message: `HTTP ${response.status}: ${response.statusText}`,
-							url,
-							code: "network",
-							timestamp: Date.now(),
-						},
-					],
-					stats,
-				};
+				return httpFailureResult(response, url, acc.stats);
 			}
 			const html = await response.text();
 			const $ = cheerio.load(html);
@@ -97,61 +95,32 @@ export const granicusScraper: Scraper = {
 			const selectors = detectSelectors($, url, config);
 			// Extract meetings
 			const meetingElements = $(selectors.meetingList);
-			stats.found = meetingElements.length;
-			meetingElements.each((_, node) => {
-				try {
-					// Skip non-element nodes
-					if (!isElement(node)) return;
-					const meeting = extractMeeting($, node, url, selectors);
-					if (meeting) {
-						meetings.push(meeting);
-						stats.new++;
-					} else {
-						stats.skipped++;
-					}
-				} catch (error) {
-					stats.failed++;
-					errors.push({
-						message:
-							error instanceof Error
-								? error.message
-								: "Failed to extract meeting",
-						url,
-						code: "parse",
-						timestamp: Date.now(),
-					});
-				}
-			});
+			acc.stats.found = meetingElements.length;
+			collectMeetings(
+				meetingElements,
+				(node) => extractMeeting($, node, url, selectors),
+				url,
+				acc,
+			);
 			// Handle pagination if present
 			const nextPage = findNextPage($, url);
-			if (nextPage && meetings.length > 0) {
-				try {
-					const nextResult = await this.scrape(nextPage, config);
-					meetings.push(...nextResult.meetings);
-					errors.push(...nextResult.errors);
-					stats.found += nextResult.stats.found;
-					stats.new += nextResult.stats.new;
-					stats.skipped += nextResult.stats.skipped;
-					stats.failed += nextResult.stats.failed;
-				} catch (error) {
-					errors.push({
-						message: `Pagination failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-						url: nextPage,
-						code: "network",
-						timestamp: Date.now(),
-					});
-				}
+			if (nextPage && acc.meetings.length > 0) {
+				await appendNextPage(
+					nextPage,
+					(page) => this.scrape(page, config),
+					acc,
+				);
 			}
 			return {
 				success: true,
-				meetings,
-				errors,
-				stats,
+				meetings: acc.meetings,
+				errors: acc.errors,
+				stats: acc.stats,
 			};
 		} catch (error) {
 			return {
 				success: false,
-				meetings,
+				meetings: acc.meetings,
 				errors: [
 					{
 						message: error instanceof Error ? error.message : "Unknown error",
@@ -160,7 +129,7 @@ export const granicusScraper: Scraper = {
 						timestamp: Date.now(),
 					},
 				],
-				stats,
+				stats: acc.stats,
 			};
 		}
 	},
@@ -203,12 +172,6 @@ interface Selectors {
 	meetingTitle: string;
 	meetingDate: string;
 	documentLink: string;
-}
-/**
- * Type guard to check if a node is an Element
- */
-function isElement(node: AnyNode): node is Element {
-	return node.type === "tag";
 }
 /**
  * Detect which selectors to use based on page structure
