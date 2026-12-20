@@ -7,6 +7,10 @@ export const string = (most: number): Check => {
 		value.length <= most &&
 		!/\p{Cc}/u.test(value.replace(/[\t\n]/g, ""));
 };
+export const withLetter =
+	(check: Check): Check =>
+	(value) =>
+		check(value) && /\p{L}/u.test(String(value));
 export const orNull =
 	(check: Check): Check =>
 	(value) =>

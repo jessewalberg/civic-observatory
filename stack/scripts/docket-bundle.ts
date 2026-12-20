@@ -23,6 +23,7 @@ import {
 	type Shape,
 	string,
 	url,
+	withLetter,
 } from "./docket-checks";
 import {
 	boardRows,
@@ -104,7 +105,7 @@ const ITEM: Shape = {
 	parcel: field(orNull(string(300))),
 	applicant_display: field(orNull(string(300))),
 	owner_display: field(orNull(string(300))),
-	request: field(string(2000)),
+	request: field(withLetter(string(2000))),
 	status: field(oneOf(STATUSES)),
 	status_label: field(string(200)),
 	outcome: field(string(2000)),
