@@ -1,0 +1,6 @@
+{
+  "exclude": [
+    "**/fixtures/"
+  ],
+  "repoId": "jessewalberg/civic-observatory"
+}
