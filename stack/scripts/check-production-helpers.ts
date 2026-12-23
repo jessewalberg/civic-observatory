@@ -298,6 +298,8 @@ export function plainAddress(local: boolean) {
 const pause = (local: boolean, remoteMs = 10_000) =>
 	new Promise((resolve) => setTimeout(resolve, local ? 250 : remoteMs));
 
+const nap = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export async function waitForCommit(opts: {
 	local: boolean;
 	expected: string;
@@ -333,7 +335,8 @@ export async function runSettledCheck(opts: {
 	problems: () => Promise<Line[]>;
 	getLabyrinth: () => number;
 }) {
-	const deadline = Date.now() + (opts.local ? 1_000 : 5 * 60_000);
+	const localMs = Number(process.env.STACK_SETTLE_LOCAL_MS) || 1_000;
+	const deadline = Date.now() + (opts.local ? localMs : 5 * 60_000);
 	let remoteMs = 10_000;
 	for (;;) {
 		const found = await opts.problems().catch((error: unknown) => {
@@ -351,7 +354,12 @@ export async function runSettledCheck(opts: {
 				told``,
 			)}${found.length > 40 ? told`\n- and ${found.length - 40} more` : told``}`;
 		say(told`not settled yet: ${list(found.slice(0, 5), told`; `)}`);
-		await pause(opts.local, remoteMs);
+		await nap(
+			Math.max(
+				0,
+				Math.min(opts.local ? 20_000 : remoteMs, deadline - Date.now()),
+			),
+		);
 		remoteMs = Math.min(remoteMs + 5_000, 30_000);
 	}
 	const labyrinth = opts.getLabyrinth();

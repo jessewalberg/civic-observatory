@@ -115,6 +115,7 @@ export interface Reply {
 	headers: Record<string, string>;
 	cookies?: string[];
 	body: string | Buffer;
+	delayMs?: number;
 }
 export interface Asked {
 	method: string;
@@ -135,6 +136,8 @@ export async function listen(answer: (asked: Asked) => Promise<Reply>) {
 				headers: incoming.headers,
 				body: Buffer.concat(chunks),
 			});
+			if (reply.delayMs)
+				await new Promise((resolve) => setTimeout(resolve, reply.delayMs));
 			const { "set-cookie": own, ...headers } = reply.headers;
 			const cookies = [
 				...(own === undefined ? [] : [own]),
@@ -271,27 +274,41 @@ export function start(
 	args: string[],
 	env: Record<string, string | undefined>,
 	cwd = root,
+	ack = false,
 ) {
 	const child = spawn(command, args, {
 		cwd,
 		env,
 		detached: true,
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: ["pipe", "pipe", "pipe"],
 	});
+	if (!ack) child.stdin.end();
 	running.add(child);
-	const done = new Promise<{ code: number | null; output: string }>(
-		(resolve) => {
-			let output = "";
-			for (const stream of [child.stdout, child.stderr])
-				stream.on("data", (chunk) => {
-					output += chunk;
-				});
-			child.on("close", (code) => {
-				running.delete(child);
-				resolve({ code, output });
+	const done = new Promise<{
+		code: number | null;
+		output: string;
+		settled: number;
+		exited: number;
+	}>((resolve) => {
+		let output = "";
+		let settled = Number.NaN;
+		let exited = Number.NaN;
+		for (const stream of [child.stdout, child.stderr])
+			stream.on("data", (chunk) => {
+				output += chunk;
+				if (Number.isNaN(settled) && String(chunk).includes("not settled yet"))
+					settled = performance.now();
+				if (!Number.isNaN(settled) && !child.stdin.writableEnded)
+					child.stdin.end("settled\n");
 			});
-		},
-	);
+		child.on("exit", () => {
+			exited = performance.now();
+		});
+		child.on("close", (code) => {
+			running.delete(child);
+			resolve({ code, output, settled, exited });
+		});
+	});
 	const kill = () => {
 		try {
 			if (child.pid) process.kill(-child.pid, "SIGKILL");
@@ -310,15 +327,36 @@ export interface Case {
 	env?: Record<string, string>;
 	says: string;
 	passes?: true;
+	within?: number;
 }
 
 export async function runCases(all: Case[]) {
+	await runPool(
+		all.filter(({ within }) => within === undefined),
+		5,
+	);
+	await runPool(
+		all.filter(({ within }) => within !== undefined),
+		1,
+	);
+}
+
+async function runPool(all: Case[], workers: number) {
 	const next = all.values();
 	await Promise.all(
-		Array.from({ length: 5 }, async () => {
-			for (const { name, mode, where, url, env, says, passes } of next) {
+		Array.from({ length: workers }, async () => {
+			for (const {
+				name,
+				mode,
+				where,
+				url,
+				env,
+				says,
+				passes,
+				within,
+			} of next) {
 				const address = await url();
-				const { code, output } = await start(
+				const { code, output, settled, exited } = await start(
 					process.execPath,
 					["scripts/check-production.ts", where === "" ? address : where, mode],
 					{
@@ -333,8 +371,12 @@ export async function runCases(all: Case[]) {
 					},
 				).done;
 				const strange = strangeWords(output.replace(/^::add-mask::.*$/gm, ""));
+				const gaveUp = exited - settled;
+				if (within !== undefined)
+					console.log(`${name}: ${Math.round(gaveUp)} ms`);
 				check(
-					code === (passes ? 0 : 1) &&
+					(within === undefined || gaveUp <= within) &&
+						code === (passes ? 0 : 1) &&
 						output.includes(says) &&
 						strange.length === 0,
 					name,

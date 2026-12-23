@@ -27,6 +27,7 @@ import { type Job, rehearse, type Workflow } from "./check-release-rehearse";
 import { SCENARIOS_A } from "./check-release-scenarios-a";
 import { SCENARIOS_B } from "./check-release-scenarios-b";
 import { SCENARIOS_C } from "./check-release-scenarios-c";
+import { startTiming } from "./check-release-timing";
 import { GIVE_BACK_STEP, MOVE_STEP } from "./cloudflare-api";
 import { enlarged, loadInto, readBundleFile } from "./harness";
 
@@ -386,6 +387,7 @@ async function main() {
 		)
 			throw new Error(`check:release has no case named "${CASE}".`);
 		await publicLog();
+		await startTiming();
 		if (production.length || scenarios.length)
 			await startStage("production", "production");
 		await runCases(production);
