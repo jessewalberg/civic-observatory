@@ -245,7 +245,8 @@ or after a run, never in it.
 
 From the first apply until the second, the docket can be read by whoever knows its `workers.dev` address, with sign-up closed.
 A release check reads about 30 pages whole and about as many first pages of filtered lists (every kind, board and town, whose
-counts must add up to the items), up to a few times while it settles, and those count as page requests in the report; the rest of the sitemap is asked for by its head, which is not counted. Leave the day of a release out of a count of
+counts must add up to the items). The live check retries for up to five minutes while the edge switches over.
+Those reads count as page requests in the report; the rest of the sitemap is asked for by its head, which is not counted. Leave the day of a release out of a count of
 readers.
 
 **A run that did not finish.** A run whose machine died after the move leaves the domain on the new Worker and no

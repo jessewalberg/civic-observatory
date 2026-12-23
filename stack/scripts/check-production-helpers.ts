@@ -295,8 +295,8 @@ export function plainAddress(local: boolean) {
 	return /^http:\/\/127\.0\.0\.1:\d+$/.test(played) ? played : undefined;
 }
 
-const pause = (local: boolean) =>
-	new Promise((resolve) => setTimeout(resolve, local ? 250 : 10_000));
+const pause = (local: boolean, remoteMs = 10_000) =>
+	new Promise((resolve) => setTimeout(resolve, local ? 250 : remoteMs));
 
 export async function waitForCommit(opts: {
 	local: boolean;
@@ -333,7 +333,8 @@ export async function runSettledCheck(opts: {
 	problems: () => Promise<Line[]>;
 	getLabyrinth: () => number;
 }) {
-	const deadline = Date.now() + (opts.local ? 1_000 : 60_000);
+	const deadline = Date.now() + (opts.local ? 1_000 : 5 * 60_000);
+	let remoteMs = 10_000;
 	for (;;) {
 		const found = await opts.problems().catch((error: unknown) => {
 			keep(error instanceof Error ? error.stack : error);
@@ -350,7 +351,8 @@ export async function runSettledCheck(opts: {
 				told``,
 			)}${found.length > 40 ? told`\n- and ${found.length - 40} more` : told``}`;
 		say(told`not settled yet: ${list(found.slice(0, 5), told`; `)}`);
-		await pause(opts.local);
+		await pause(opts.local, remoteMs);
+		remoteMs = Math.min(remoteMs + 5_000, 30_000);
 	}
 	const labyrinth = opts.getLabyrinth();
 	if (labyrinth)

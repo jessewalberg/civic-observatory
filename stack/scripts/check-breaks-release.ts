@@ -1,90 +1,23 @@
 // The breaks of the stages, the guard, the release and the remote load, for
 // check-breaks.ts. Each names the cases its check runs, so that one break takes a
 // minute and not ten.
-export interface ReleaseBreak {
-	what: string;
-	check: "guard" | "load" | "release";
-	/** What the check must say when it fails. */
-	says: RegExp;
-	/** And what it must show of it. */
-	shows?: RegExp;
-	file: string;
-	from: string;
-	to: string;
-	/** The only cases the check runs (STACK_GUARD_CASE, STACK_RELEASE_CASE). */
-	only?: string;
-}
-
-const INFRA = "scripts/infra.ts";
-const STACK = "alchemy.run.ts";
-const REMOTE = "scripts/remote-d1.ts";
-const LOAD = "scripts/load-docket.ts";
-const MOVE = "scripts/production-domain.ts";
-const LIVE = "scripts/check-production.ts";
-const LOG = "scripts/public-log.ts";
-const ALCHEMY = "scripts/alchemy-output.ts";
-const RUN = "../.github/workflows/production.yml";
-const CI = "../.github/workflows/deploy.yml";
-
-const guard = (
-	what: string,
-	only: string,
-	file: string,
-	from: string,
-	to: string,
-): ReleaseBreak => ({
-	what,
-	check: "guard",
-	only,
-	says: new RegExp(
-		`check:guard failed: .*${only.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-	),
-	file,
-	from,
-	to,
-});
-const load = (
-	what: string,
-	says: RegExp,
-	file: string,
-	from: string,
-	to: string,
-): ReleaseBreak => ({ what, check: "load", says, file, from, to });
-const release = (
-	what: string,
-	only: string,
-	file: string,
-	from: string,
-	to: string,
-	shows?: RegExp,
-): ReleaseBreak => ({
-	what,
-	check: "release",
-	only,
-	says: new RegExp(
-		`check:release failed: .*${only.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-	),
-	shows,
-	file,
-	from,
-	to,
-});
-/** A break of the workflows or the tree: the facts are read first, whatever runs. */
-const facts = (
-	what: string,
-	says: RegExp,
-	file: string,
-	from: string,
-	to: string,
-): ReleaseBreak => ({
-	what,
-	check: "release",
-	only: "facts",
-	says,
-	file,
-	from,
-	to,
-});
+import {
+	ALCHEMY,
+	CI,
+	facts,
+	guard,
+	INFRA,
+	LIVE,
+	LOAD,
+	LOG,
+	load,
+	MOVE,
+	REMOTE,
+	type ReleaseBreak,
+	RUN,
+	release,
+	STACK,
+} from "./check-breaks-kinds";
 
 export const RELEASE_BREAKS: ReleaseBreak[] = [
 	// The stages.
@@ -858,6 +791,13 @@ export const RELEASE_BREAKS: ReleaseBreak[] = [
 		LIVE,
 		"if (answer.status === 200) alive += 1;",
 		"if (answer.status > 0) alive += 1;",
+	),
+	release(
+		"a page that never switches over passes once the wait is over",
+		"a page that is not read whole names another commit",
+		"scripts/check-production-helpers.ts",
+		"if (found.length === 0) break;",
+		"if (found.length === 0 || Date.now() > deadline) break;",
 	),
 	release(
 		"a page that is not read whole may be another commit's",
