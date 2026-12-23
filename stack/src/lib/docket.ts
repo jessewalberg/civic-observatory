@@ -232,11 +232,27 @@ export const placeOf = (item: Item) =>
 	item.caseNumber ??
 	(item.parcel ? `Parcel ${item.parcel}` : `Matter before the ${item.board}`);
 
+/** The longest heading, town and state included, that still fits two lines at 390 px. */
+const HEADING_MOST = 36;
+
 /** Whether a line says anything: a request of "." or "…" does not. */
 const says = (line: string) => /[\p{L}\p{N}]/u.test(line);
 
 /** What names a matter that has no address of its own: its file number, parcel or board. */
 const unplaced = (item: Item) => placeOf({ ...item, address: null });
+
+/** Words that end a cut subject badly: "as an…" reads broken. */
+const LOOSE = /\s+(?:a|an|and|as|at|by|for|from|in|of|on|or|the|to|with)$/i;
+
+/** `cut`, without a connecting word left dangling before the ellipsis. */
+function cutWhole(text: string, most: number): string {
+	const line = cut(text, most);
+	if (!line.endsWith("…")) return line;
+	let head = line.slice(0, -1);
+	while (LOOSE.test(head))
+		head = head.replace(LOOSE, "").replace(/[\s,;:.]+$/, "");
+	return `${head}…`;
+}
 
 /**
  * What names an item's page in its `<title>`. An address is shared by every
@@ -245,35 +261,33 @@ const unplaced = (item: Item) => placeOf({ ...item, address: null });
  */
 export function nameOf(item: Item): string {
 	const matter = (most: number) =>
-		cut(item.request.replace(/\.\s*$/, ""), most);
+		cutWhole(item.request.replace(/\.\s*$/, ""), most);
 	if (!item.address || item.address === "Town-wide") {
 		const subject = matter(80);
-		return says(subject) ? subject : unplaced(item);
+		if (!says(subject)) return unplaced(item);
+		return item.caseNumber ? `${subject} (${item.caseNumber})` : subject;
 	}
-	const where = cut(item.address, 40);
+	const where = cutWhole(item.address, 40);
 	if (item.caseNumber) return `${where} (${item.caseNumber})`;
 	const subject = matter(45);
 	return says(subject) ? `${where}: ${subject}` : where;
 }
 
-/** Words that end a cut heading badly: "as an…" reads broken. */
-const LOOSE = /\s+(?:a|an|and|as|at|by|for|from|in|of|on|or|the|to|with)$/i;
-
 /**
- * What heads an item's page, its `<h1>`. An address stays as it was (with its
- * file number, if any); a matter without one is named by a short subject, since
- * the town is already linked above the heading.
+ * What heads an item's page, its `<h1>`. An address stays as it was, with its
+ * file number left to the title and the facts; a matter without one is named by
+ * a short subject, cut to fit two lines on a phone, since the town is already
+ * linked above the heading.
  */
 export function headingOf(item: Item): string {
 	const named = (name: string) => `${name}, ${item.town}, CT`;
-	if (item.address && item.address !== "Town-wide")
-		return named(
-			`${item.address}${item.caseNumber ? ` (${item.caseNumber})` : ""}`,
-		);
+	if (item.address && item.address !== "Town-wide") {
+		const tail = `, ${item.town}, CT`;
+		return `${cutWhole(item.address, Math.max(HEADING_MOST - tail.length, 20))}${tail}`;
+	}
 	const line = item.request.replace(/\s+/g, " ").trim().replace(/\.$/, "");
-	if (line.length <= 45) return says(line) ? line : named(unplaced(item));
-	let head = cut(line, 45).replace(/…$/, "");
-	while (LOOSE.test(head))
-		head = head.replace(LOOSE, "").replace(/[\s,;:.]+$/, "");
-	return says(head) ? `${head}…` : named(unplaced(item));
+	if (line.length <= HEADING_MOST)
+		return says(line) ? line : named(unplaced(item));
+	const head = cutWhole(line, HEADING_MOST);
+	return says(head) ? head : named(unplaced(item));
 }
