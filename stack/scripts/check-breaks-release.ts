@@ -988,8 +988,8 @@ export const RELEASE_BREAKS: ReleaseBreak[] = [
 		"a domain given back by hand is taken again",
 		"a push after the domain was given back by hand",
 		MOVE,
-		"if (job && legacy && finished)",
-		"if (job && legacy && !finished && moved)",
+		"if (legacy && finished)",
+		"if (legacy && !finished && moved)",
 	),
 	// The workflows and the tree.
 	facts(
