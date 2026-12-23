@@ -1,6 +1,5 @@
-// The breaks of the stages, the guard, the release and the remote load, for
-// check-breaks.ts. Each names the cases its check runs, so that one break takes a
-// minute and not ten.
+// Release, guard, stage and load breaks for check-breaks.ts; each names its cases.
+
 import {
 	ALCHEMY,
 	CI,
@@ -18,8 +17,9 @@ import {
 	release,
 	STACK,
 } from "./check-breaks-kinds";
+import { withSettleBreaks } from "./check-breaks-settle";
 
-export const RELEASE_BREAKS: ReleaseBreak[] = [
+export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 	// The stages.
 	guard(
 		"production's database goes with its declaration",
@@ -1016,4 +1016,4 @@ export const RELEASE_BREAKS: ReleaseBreak[] = [
 		"// The zone's block, from outside only.",
 		"// GET /zones/x/rulesets",
 	),
-];
+]);

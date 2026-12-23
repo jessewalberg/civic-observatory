@@ -24,6 +24,8 @@ import {
 import { buildRedGroupB } from "./check-release-red-b";
 import { type BundleFile, enlarged, readBundleFile } from "./harness";
 
+const SETTLE_WITHIN_MS = 10_000;
+
 export { previewCases } from "./check-release-preview";
 export { CALL } from "./check-release-red-a";
 
@@ -295,6 +297,7 @@ export async function productionCases(
 				says,
 			}),
 		),
+		...settleCases(before, through, small, smallAt, expectEnv),
 		...buildDomainAndCliCases(through, same, blocked, plain, served, expectEnv),
 	];
 }
@@ -381,4 +384,39 @@ export function dataCases(
 			}),
 		),
 	];
+}
+
+function settleCases(
+	before: { mode: string; where: string },
+	through: (breaks: Breaks) => () => Promise<string>,
+	small: string,
+	smallAt: number,
+	expectEnv: Record<string, string>,
+): Case[] {
+	const stale: Breaks = (path, reply, method) =>
+		method === "HEAD" && path === small
+			? { ...reply, ...header("x-commit-sha", "6".repeat(40))(reply) }
+			: reply;
+	const slowFirst = (): Breaks => {
+		let slow = true;
+		return (path, reply, method, accept) => {
+			const answer = stale(path, reply, method, accept);
+			if (!slow || path !== "/sitemap.xml") return answer;
+			slow = false;
+			return { ...answer, delayMs: 1_050 };
+		};
+	};
+	const name =
+		"check-production gives up at its deadline when a page that is not read whole names another commit";
+	return [
+		["", 4_000, stale],
+		[" after a first round that outlasts the plain window", 5_000, slowFirst()],
+	].map(([how, window, breaks]) => ({
+		...before,
+		name: `${name}${how}`,
+		url: through(breaks as Breaks),
+		env: { ...expectEnv, STACK_SETTLE_LOCAL_MS: String(window) },
+		says: `page ${smallAt} of the sitemap: x-commit-sha is another commit`,
+		within: SETTLE_WITHIN_MS,
+	}));
 }
