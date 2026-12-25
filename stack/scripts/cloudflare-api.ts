@@ -1,5 +1,5 @@
 // The few Cloudflare calls the release and the operator's scripts make themselves
-// (production-domain.ts, remote-d1.ts, infra.ts). What Cloudflare says in words is
+// (remote-d1.ts, infra.ts). What Cloudflare says in words is
 // never printed: which call it was, the status, the numbers of its errors, and what
 // that means.
 import { ORIGIN } from "../src/lib/site";
@@ -15,15 +15,6 @@ import {
 	Told,
 	told,
 } from "./public-log";
-import { PRODUCTION } from "./release-words";
-
-export {
-	GIVE_BACK_STEP,
-	HOSTNAME,
-	LEGACY,
-	MOVE_STEP,
-	PRODUCTION,
-} from "./release-words";
 
 /** An origin; anything but the real one must be on this machine (rehearsal). */
 export function origin(name: OriginName, real: string) {
@@ -36,9 +27,7 @@ export function origin(name: OriginName, real: string) {
 }
 const ORIGINS = {
 	CLOUDFLARE_API: told`CLOUDFLARE_API`,
-	GITHUB_API_URL: told`GITHUB_API_URL`,
 	SITE_ORIGIN: told`SITE_ORIGIN`,
-	WORKERS_DEV_ORIGIN: told`WORKERS_DEV_ORIGIN`,
 };
 type OriginName = keyof typeof ORIGINS;
 
@@ -138,19 +127,7 @@ async function once<T>(
 		: new Declined(line, codes);
 }
 
-/** How many tries to change something Cloudflare has left unanswered so far. */
-export const unanswered = { writes: 0 };
-
-/**
- * Every call here is safe to repeat, so a call nobody answered is tried again,
- * five times in all. GitHub ends a cancelled job five minutes after it was
- * cancelled, so a give-back must not wait for longer than that in all.
- *
- * No answer does not say that nothing happened: Cloudflare may carry such a call
- * out later, even after a later try was answered. So a domain write that went
- * unanswered leaves a mark in GitHub's record of the run, and no run goes on
- * before it can land no more (production-domain.ts).
- */
+/** Every call here is safe to repeat, so a call nobody answered is tried again, five times in all. */
 export async function call<T>(
 	token: string,
 	name: Line,
@@ -163,8 +140,6 @@ export async function call<T>(
 		try {
 			return await once<T>(token, name, method, path, body);
 		} catch (error) {
-			if (error instanceof Unanswered && method !== "GET")
-				unanswered.writes += 1;
 			if (!(error instanceof Unanswered) || attempt === tries) throw error;
 			say(told`no answer, trying again: ${error.line}`);
 			await wait(attempt);
@@ -198,14 +173,3 @@ export async function account(token: string) {
 
 /** Where the domain answers; another place only in the rehearsal. */
 export const SITE = () => origin("SITE_ORIGIN", ORIGIN);
-/** Where production's Worker answers before it has the domain. */
-export function workersDev() {
-	const subdomain = process.env.WORKERS_SUBDOMAIN ?? "";
-	if (!/^[a-z0-9-]{1,63}$/.test(subdomain))
-		return fail`Set WORKERS_SUBDOMAIN (the inspection's output).`;
-	mask(subdomain);
-	return origin(
-		"WORKERS_DEV_ORIGIN",
-		`https://${PRODUCTION}.${subdomain}.workers.dev`,
-	);
-}

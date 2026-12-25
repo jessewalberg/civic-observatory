@@ -9,19 +9,10 @@ import {
 	WORKERS,
 } from "../src/lib/site";
 
-/** The domain and the Workers it moves between. */
+/** The domain. */
 export const HOSTNAME = new URL(ORIGIN).hostname;
-/** The old app's Worker, kept as the way back. */
-export const LEGACY = "civic-observatory";
 /** The docket's Worker. */
 export const PRODUCTION = WORKERS.production;
-/**
- * production.yml's two steps that write the domain. GitHub records a step by its
- * name, and later runs read there how these ended, so their names stay as they
- * are.
- */
-export const MOVE_STEP = `First cutover - move ${HOSTNAME} to ${PRODUCTION}`;
-export const GIVE_BACK_STEP = `First cutover failed - ${HOSTNAME} back to ${LEGACY}`;
 
 export const STAGES = ["preview", "production"] as const;
 
@@ -58,11 +49,8 @@ export const HEADERS = [
 export const WORDS: readonly string[] = [
 	ORIGIN,
 	HOSTNAME,
-	LEGACY,
 	...Object.values(WORKERS),
 	RECORDS,
-	MOVE_STEP,
-	GIVE_BACK_STEP,
 	FUNCTIONS,
 	OLD_FUNCTIONS,
 	...STAGES,

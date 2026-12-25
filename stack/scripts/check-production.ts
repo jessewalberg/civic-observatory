@@ -1,7 +1,6 @@
 // The release check production.yml runs (docs/runbooks/release.md). Public requests
 // only, no credential; APP_RELEASE is the full commit SHA the job deployed.
-//   bun scripts/check-production.ts workers.dev cutover
-//   bun scripts/check-production.ts https://civicobservatory.com cutover|release|reachable
+//   bun scripts/check-production.ts https://civicobservatory.com release
 //   bun scripts/check-production.ts https://<the preview's address> preview
 import { BOARD_TYPES, KINDS } from "../src/lib/docket";
 import { CALLS, limitPolicy, PAGE_SIZE } from "../src/lib/limits";
@@ -29,15 +28,13 @@ import {
 	VENDOR_CODE,
 	VENDORS,
 } from "./check-production-page";
-import { type Docket, expectedDocket } from "./docket-health";
+import type { Docket } from "./docket-health";
 import {
 	commit,
 	complain,
-	fail,
 	keep,
 	type Line,
 	publicOutput,
-	say,
 	told,
 	word,
 } from "./public-log";
@@ -47,18 +44,12 @@ const where = process.argv[2] ?? "";
 const mode = process.argv[3] ?? "";
 const preview = mode === "preview";
 const expected = process.env.APP_RELEASE ?? "";
-const own = where === "workers.dev";
 const onDomain = where === ORIGIN;
 const addressIsGood =
-	own ||
 	onDomain ||
 	(preview &&
 		/^(https:\/\/[a-z0-9.-]+|http:\/\/127\.0\.0\.1:\d+)$/.test(where));
-const label = own
-	? told`the new Worker's own address`
-	: onDomain
-		? word(ORIGIN)
-		: told`the preview`;
+const label = onDomain ? word(ORIGIN) : told`the preview`;
 const COMMIT = () => commit(expected);
 const BLOCK = word(OLD_FUNCTIONS);
 let base = where;
@@ -435,13 +426,7 @@ async function problems(): Promise<Line[]> {
 		);
 	}
 	const health = await get("/api/health", word("/api/health"));
-	const docket = checkHealthCore(checker, health, { expected, mode, preview });
-	const before = expectedDocket(process.env.EXPECT_DOCKET);
-	if (before)
-		checker.expect(
-			JSON.stringify(before) === JSON.stringify(docket),
-			told`/api/health: release ${docket?.release ?? 0} with ${docket?.items ?? 0} items, not the one the wait saw (release ${before.release}, ${before.items} items)`,
-		);
+	const docket = checkHealthCore(checker, health, { expected, preview });
 	const { home, towns } = await checkSitemapAndPages(
 		checker,
 		wholePage,
@@ -453,34 +438,16 @@ async function problems(): Promise<Line[]> {
 	return found;
 }
 
-async function reachable() {
-	const home = await get("/", word("/"));
-	if (home.headers.has("cf-mitigated") || home.status === 403)
-		return fail`${label} challenges this machine (${home.status}), so the check after the move could not read it. Nothing was moved.`;
-	const old = await get(`${OLD_FUNCTIONS}/x`, BLOCK);
-	if (
-		old.status !== 403 ||
-		old.headers.has("cf-mitigated") ||
-		old.headers.has("x-commit-sha")
-	)
-		return fail`${label}: ${BLOCK} answered ${old.status}, so the zone's block is gone. Nothing was moved.`;
-	say(
-		told`${label} answers this machine: ${home.status}; the zone blocks ${BLOCK}.`,
-	);
-}
-
 async function main() {
 	publicOutput();
 	({ base, local } = resolveTarget({
 		where,
 		mode,
-		own,
 		onDomain,
 		addressIsGood,
 		expected,
 		access: ACCESS,
 	}));
-	if (mode === "reachable") return reachable();
 	await waitForCommit({ local, expected, label, commitLabel: COMMIT, get });
 	return runSettledCheck({
 		local,

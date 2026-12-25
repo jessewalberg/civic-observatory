@@ -7,11 +7,11 @@ belongs in this file, in a commit, in a pull request or in a run's output.
 
 | Name | What it is |
 | --- | --- |
-| `civic-observatory` | The old app's Worker. It stays untouched as the way back. This repository also used the names `civic-pulse`, `civic-observatory-stack-staging` and `civic-observatory-stack-local`; none is used here. |
+| `civic-observatory` | The old app's Worker. It no longer serves the domain. Its deletion is on its own card (section 10). This repository also used the names `civic-pulse`, `civic-observatory-stack-staging` and `civic-observatory-stack-local`; none is used here. |
 | `civic-docket-production` | The docket's Worker, stage `production` of `alchemy.run.ts`. |
 | `civic-docket-preview` | The docket's Worker, stage `preview`, behind Cloudflare Access. |
 | `civic-docket-Database-<stage>-…` | The stage's D1 database, as Alchemy names it. |
-| `civicobservatory.com` | The one hostname. `www` does not resolve. It moves between the two Workers; its DNS record never changes. |
+| `civicobservatory.com` | The one hostname. `www` does not resolve. It is the production Worker's custom domain, declared in `alchemy.run.ts`; its DNS record never changes. |
 | The block | The zone answers 403 to any path that starts with `/_serverFn`, the old app's function path. The docket's functions are under `/_fn`, so it needs nothing of the block, and **nothing here reads or writes it through an API**: it is asked from outside, as a visitor would meet it. It stays as it is before, during and after. |
 | The load | `bun run load <file> --stage <stage>`: an operator puts a release of the data into D1. Never part of a code release. |
 | The switch | `settings.signup_open`, one row. Closed as released. |
@@ -34,18 +34,13 @@ ACCOUNT=$(cf "/accounts?per_page=2" | jq -r '.result | if length == 1 then .[0].
 ZONE=$(cf "/zones?name=civicobservatory.com" | jq -r '.result | if length == 1 then .[0].id else error("not one zone") end')
 ```
 
-The one read that says where the cutover stands. It changes nothing:
+The one read of where production stands. It changes nothing:
 
 ```sh
-GITHUB_REPOSITORY=jessewalberg/civic-observatory GITHUB_TOKEN=$(gh auth token) bun scripts/production-domain.ts inspect
+APP_RELEASE=$(git rev-parse HEAD) bun run check:production https://civicobservatory.com release
 ```
 
-| Line | What it can say |
-| --- | --- |
-| `before: civicobservatory.com -> …` | The Worker that holds the domain: one of the two above, `no Worker`, or `a Worker this file does not know` |
-| `the block on /_serverFn: …` | `on`, `gone` or `unread` (nobody answered, or this machine is challenged) |
-| `cutover: …` | `the first one; …` · `the first one did not finish; …` · `unknown; …` · `finished; …` · `finished, and the domain was given back by hand since` · `unread` (without the two GitHub variables, or before the launch merge) |
-| `run …, attempt … may still write the domain: no run goes on before …` | Only while that is so (section 3) |
+It says whether the domain serves the commit, and whether the block on `/_serverFn` is on.
 
 ## 1. Before the card
 
@@ -58,10 +53,10 @@ GITHUB_REPOSITORY=jessewalberg/civic-observatory GITHUB_TOKEN=$(gh auth token) b
 
    | Resource | Group | Why |
    | --- | --- | --- |
-   | Account | Workers Scripts Write | The Worker, and the domain's move |
+   | Account | Workers Scripts Write | The Worker and its custom domain |
    | Account | D1 Write | The database and its migrations, and the load |
    | Account | Secrets Store Write | Alchemy binds its state store's token on every run, and binding needs Write |
-   | Zone `civicobservatory.com` | Zone Read | The zone's ID for the move |
+   | Zone `civicobservatory.com` | Zone Read | The zone's ID for the domain |
 
    Nothing that can read or change a firewall rule, DNS, a zone setting or Access. Prove it, with the token:
 
@@ -71,13 +66,11 @@ GITHUB_REPOSITORY=jessewalberg/civic-observatory GITHUB_TOKEN=$(gh auth token) b
    | `cf "/zones/$ZONE/rulesets" \| jq .success` and `cf "/zones/$ZONE/dns_records" \| jq .success` | `false`, twice |
    | `cf "/zones/$ZONE/rulesets" --data '{}' \| jq '.errors[0].code'` | 10000 (denied). The empty ruleset is refused either way; a token that may write is told that it is invalid, and then **stop** |
 
-   Older secrets of that environment stay for the old app's way back; `production.yml` reads none of them.
+   Older secrets of that environment stay until the old Worker is deleted (section 10); `production.yml` reads none of them.
 3. **Reads** (the production file, unless it says "wider token"). None of them changes anything.
 
    | Read | Expect |
    | --- | --- |
-   | The read above, without the two GitHub variables | `civicobservatory.com -> Worker civic-observatory`; the block `on`; `cutover: unread`. That listing holds Custom Domains only, the one kind the move call takes |
-   | Wider token: `cf "/zones/$ZONE/workers/routes" \| jq '[.result[] \| {pattern, script}]'` | No route of `civicobservatory.com`. If the old Worker holds the hostname by a **route**, stop: the move would not take it, and a route would go on serving the old Worker after a Custom Domain is attached. The way then is a decision of its own, on the card |
    | Wider token: the zone's custom firewall rules (dashboard: the zone, Security, Custom rules) | One that blocks paths that start with `/_serverFn`, enabled |
    | `curl -so /dev/null -w '%{http_code}' https://civicobservatory.com/_serverFn/x` and `…/_fn/x` | 403, and not 403 |
    | `for s in production preview; do cf "/accounts/$ACCOUNT/workers/scripts/civic-docket-$s/settings" \| jq '.errors[0].code'; done` | 10007 twice: neither name is taken (after the rehearsal, only `production`'s) |
@@ -87,7 +80,7 @@ GITHUB_REPOSITORY=jessewalberg/civic-observatory GITHUB_TOKEN=$(gh auth token) b
    | **Workers Builds** of `civic-observatory` (dashboard: the Worker, Settings, Builds; the API wants a user's token) | Not connected. A connected repository deploys `main` by itself. If it is, its disconnect is a step of the card. `vite.config.ts` here refuses to build in it |
    | Wider token: `cf "/zones/$ZONE/settings/rum" \| jq .result.value`, or the zone's Web Analytics page | It is on: the page-speed script is added to pages asked for with `Accept: text/html`. The docket's pages say `no-transform`, which forbids it, and the release check asks that way and fails on it. Turn nothing on |
    | The zone's AI Labyrinth (Security, Settings, Bot traffic) | On 2026-11-25 one anonymous page of the old site carried its hidden link (`/cdn-cgi/content?id=…`, to a plain `curl`, not to a browser and not to the release check). It loads and runs nothing. The release check lets exactly that link pass, once a page: that host and path, an ID of that shape, its five attributes, its hidden style, no text. Anything else, or a second one, fails it. It says how many pages had it |
-   | `bun run plan:production`, and again with `PRODUCTION_DOMAIN=unmanaged` | 3 to create (`Database`, `SignupClientKey`, `Website`) with their bindings; no update, replace or delete, no Access application. With the domain managed it is declared; unmanaged it is not |
+   | `bun run plan:production` | 3 to create (`Database`, `SignupClientKey`, `Website`) with their bindings; no update, replace or delete, no Access application. The domain is declared |
    **The repository's settings that the release rests on**, read in GitHub before the card, because the workflow's file cannot
    state them:
 
@@ -107,14 +100,9 @@ GITHUB_REPOSITORY=jessewalberg/civic-observatory GITHUB_TOKEN=$(gh auth token) b
 4. **The contact address** receives mail that somebody reads (section 11).
 5. **The preview rehearsal** (section 2) passed on the head the card is about.
 6. **The data** to load is fresh and reviewed (C3), and its file is on the operator's machine.
-7. **The card** says, in this order: the merge makes a new Worker and an empty database beside the old site; an operator then
-   loads the data, for which the run waits up to an hour, and meanwhile the docket can be read on its own `workers.dev`
-   address; it is checked there, the address moves, and it is checked again; if anything fails, the address goes back by
-   itself, except if the zone's block is gone, and then the run says so and changes nothing more; a run that gave back or whose
-   machine died may be run again, an hour later if a domain call of it was not confirmed; no step can change a firewall rule or
-   DNS; the contact address's mail records (section 11), which are made before; sign-up stays closed until its own decision;
-   the old Worker and its data stay 14 days; and that **each later merge that changes `stack/` or the workflow releases
-   production and its card says so**.
+7. **The card** says that the merge releases production: checks, one deploy, one check of the live site; that no step can
+   change a firewall rule or DNS; that sign-up stays closed until its own decision; and that **each later merge that changes
+   `stack/` or the workflow releases production and its card says so**.
 
 ## 2. The preview rehearsal
 
@@ -217,58 +205,22 @@ production is deployed; the guard refuses it anywhere else.
 | Step in the run | What it does | If it fails |
 | --- | --- | --- |
 | Install, audit, Biome, build, the four checks | On the exact commit, with no credential | Nothing happened |
-| Inspect (read only) | Who holds the domain; by GitHub's record of earlier runs, whether one finished the cutover or moved the domain, and that no domain call of theirs may still land; that the block is on. What it cannot tell, it refuses | Nothing happened |
-| This runner can read the live site | A challenge would fail the last check after the move | Nothing happened |
-| Deploy, domain unmanaged | Alchemy makes the database, the sign-up key and the Worker, on workers.dev alone | The domain never moved |
-| **Wait for the load** | Asks the new Worker's `/api/health` every 20 seconds, for up to 60 minutes, until this commit names a release with at least 300 items | The domain never moved. Run it again |
-| Check it on workers.dev | `scripts/check-production.ts workers.dev cutover`, against the release the wait saw | The domain never moved |
-| Move the domain | Asks for the block once more; then one call that takes the hostname from the old Worker without detaching it; then reads it back | **The domain back** |
-| Deploy, domain declared | Alchemy applies the stage again; workers.dev goes off | The domain back |
-| Check `https://civicobservatory.com` | The same list on the domain, and the block from outside | The domain back, unless the block is gone |
-| Give back | Only after a failure or a cancelled run, only while no run has finished the cutover, and only what this run, or the run it carries on, has moved. It asks for the block first: **if that is gone, the domain stays on the new Worker**, which does not need it, and the step says so | Section 7 |
+| Deploy production | Alchemy applies the stage with the domain declared and `workers.dev` off | The old version keeps serving, or the new one, as the apply left it |
+| Check `https://civicobservatory.com` | `scripts/check-production.ts https://civicobservatory.com release`: this commit is served, the data's counts agree, and the block answers from outside | The run is red; the new version stays. Section 7 |
 
-**The operator's part** is in the middle. When the run is at "Wait for the load":
+Every later release is these steps and nothing else. The run never touches the data or the switch, and never moves the
+domain: a failed check leaves the new version serving and the run red. **Loading during a run is not allowed**, nor opening
+sign-up, nor any other write to the database: the release checks are not one snapshot (they read health, the sitemap, a head
+of every page, then some pages whole), so a load in between can fail a correct release or pass data that no check saw. Load
+before or after a run, never in it.
 
-```sh
-bun run load <file> --stage production --production-approved <the merge commit>
-```
-
-It refuses unless the Worker that is deployed says that very commit.
-
-**Loading again during a run is not allowed**, nor opening sign-up, nor any other write to the database, from the moment
-the wait says `Loaded` until the run has ended. The release checks are not one snapshot: they read health once, then the
-sitemap, then a head of every page, then some pages whole, and a load in between changes the data under them. Such a load can
-fail a correct release (an item withdrawn between two reads, counts that no longer agree, a release that is not the one the wait
-saw), and after the move that gives the domain back; or it can pass unseen, because what changed had been read already, and
-then data goes live that no check saw. The same holds for later releases, which have no wait to compare with: load before
-or after a run, never in it.
-
-From the first apply until the second, the docket can be read by whoever knows its `workers.dev` address, with sign-up closed.
 A release check reads about 30 pages whole and about as many first pages of filtered lists (every kind, board and town, whose
-counts must add up to the items). The live check retries for up to five minutes while the edge switches over.
-Those reads count as page requests in the report; the rest of the sitemap is asked for by its head, which is not counted. Leave the day of a release out of a count of
-readers.
+counts must add up to the items). The live check retries for up to five minutes while the edge switches over. Those reads
+count as page requests in the report; the rest of the sitemap is asked for by its head, which is not counted. Leave the day
+of a release out of a count of readers.
 
-**A run that did not finish.** A run whose machine died after the move leaves the domain on the new Worker and no
-give-back. Run it again (`gh run rerun <run id>`) once the hour below is over, or let the next push do it: it does not move
-the domain or wait for data; it deploys and checks the live site. Red, and the domain goes back. Green, and that run is the
-record that the cutover is finished. It carries on only what GitHub shows an earlier run to have moved; where GitHub shows
-neither that nor a finished run, or its list is not whole, it refuses before it changes anything.
-
-**A domain call nobody confirmed** may still be carried out after the run that made it is over. So where an earlier
-attempt's move or give-back step failed or was cancelled, or its runner was lost, every run refuses until 60 minutes after
-that attempt ended. Its log, and the read at the top, say from when one may go on. After that the Worker that holds the
-domain, as read, is the truth. The hour is a rule of ours; Cloudflare publishes no bound. Sooner, a person can only give the
-domain back (`bun scripts/production-domain.ts restore`); never move it forward by hand.
-
-GitHub's own records decide whether the cutover is finished, not a row of ours: a run ends successfully exactly when it
-ended without a give-back, so "finished" and "given back" can never both be recorded. GitHub ends a cancelled job five
-minutes after the cancel ([reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation),
-read 2026-11-24), so the give-back has that long.
-
-**After a finished cutover**, a push runs everything down to the inspection, the second deploy and the last check only. It
-never touches the domain, the data or the switch, and gives nothing back: a failed check leaves the new version serving and
-the run red.
+**A run that did not finish** (its machine died) is run again with `gh run rerun <run id>`, or the next push does it: it
+deploys and checks the live site.
 
 **What the run prints is public**, so the steps that hold a credential or read an answer print a closed vocabulary of this
 repository's own (`scripts/public-log.ts`): which call, by a name of ours; the HTTP status; numeric error codes; counts, our commit,
@@ -281,18 +233,16 @@ error nobody caught is printed as its class alone. `check:release` gives every f
 occur nowhere in these scripts, in 4xx, 429 and 5xx, in failures and in cancelled steps, and compares every word of the whole
 output with the scripts' own.
 
-**What the log does not say, an operator can read** on their own machine: the same commands run there write the full text of
-each such answer to a file of mode 600 in the machine's temporary folder, outside the repository, and print its path
-(`production-domain.ts inspect`, `check:production`). What Alchemy said of a failed apply: `bun run plan:production`, whose output
-is not filtered there. Do not paste either anywhere public.
+**What the log does not say, an operator can read** on their own machine: `check:production` run there writes the full text of
+each such answer to a file of mode 600 in the machine's temporary folder, outside the repository, and prints its path. What
+Alchemy said of a failed apply: `bun run plan:production`, whose output is not filtered there. Do not paste either anywhere public.
 
 ## 4. After the merge
 
 The run is green and the domain is on the new Worker. Read, and record:
 
-1. `gh run view` of that run: every step, and that the give-back step was skipped. Read its whole log once as a stranger
-   would.
-2. The read at the top: `-> Worker civic-docket-production`; the block `on`; `cutover: finished; …`.
+1. `gh run view` of that run: every step. Read its whole log once as a stranger would.
+2. `https://civicobservatory.com` answers with this commit, and `/_serverFn/x` is 403 (the block stays on).
 3. `APP_RELEASE=<merge commit> bun run check:production https://civicobservatory.com release` from another machine.
 4. The Worker's bindings (`cf "/accounts/$ACCOUNT/workers/scripts/civic-docket-production/settings" | jq '.result.bindings[] | {name, type, namespace_id, simple}'`):
    `DB`, `REQUEST_RECORDS`, `SIGNUP_CLIENT_KEY` (`secret_text`), `LIMIT_CALLS` (860301, 60 in 60 s), `APP_ENV`, `APP_RELEASE`,
@@ -307,7 +257,7 @@ The run is green and the domain is on the new Worker. Read, and record:
    that the live key file and `/sitemap.xml` pass, then run `bun scripts/submit-indexnow.ts --send` once to submit the live
    sitemap URLs to IndexNow (`200` or `202` expected; never retry automatically). Never run on non-production stages.
 
-The old Worker and its data stay as they are for 14 days (section 10).
+The old Worker and its data are deleted on their own card (section 10).
 
 ## 5. Sign-up, open and closed
 
@@ -382,34 +332,17 @@ answers it.
 
 ## 7. Rollback
 
-The owner's call, except the automatic give-back. **The old Worker is given the domain only while the block is on.**
-`scripts/production-domain.ts restore` asks for it first and refuses if it is gone. Never run the old app's own deploy while
-the docket is live.
+The owner's call. The domain is declared on the production Worker by `alchemy.run.ts`; nothing moves it, and nothing gives it
+back to the old Worker. Never run the old app's own deploy while the docket is live.
 
-**Before the move** nothing needs rolling back: the old site never stopped. Run the job again when its cause is known. What
-it made (Worker, database, a load) stays and is used again.
+**A failed run** before the apply changed nothing. After the apply, a failed live check leaves the new version serving and
+the run red: fix forward, or roll back as below. Run the job again when its cause is known (`gh run rerun <run id>`, which
+deploys that run's own commit again).
 
-**The first cutover's run died.** Run it again an hour after it ended. If nobody will, or sooner is needed, the read at the
-top says what to do:
-
-| Domain | `cutover:` | The block | Do |
-| --- | --- | --- | --- |
-| old | `the first one; …` | on | Nothing is owed. Run the job again when the cause is known |
-| new | `the first one did not finish; …` | on, or unread | Run it again, once no domain call may land; or `check:production … release` from another machine. Red: `restore`, then read again. Green: run it again, so that the cutover is recorded |
-| new | `unknown; …` | on, or unread | Read the runs (`gh run list --workflow production.yml --branch main --event push`). One succeeded: GitHub's list was late; read again. None moved the domain: somebody did by hand. `restore`, and the next run does the whole cutover |
-| any | `Refusing: GitHub …` | any | Read again in some minutes, or when the run that goes on has ended. If it stays, a run was deleted, at the beginning of the list, in it, or a successful one: a pull request sets `CUTOVER_SINCE` to a time after it and `FIRST_RUN` to the number of the run after it, and the domain goes back by hand first if the new Worker has it. Never delete a run of this workflow |
-| new | `finished; …` | on | Nothing is owed |
-| old | `finished, and the domain was given back by hand since` | on | Nothing is owed. "Going forward again", below |
-| old | any | gone | Put the block back at once, in the dashboard |
-| new | any | gone | The docket does not need it, and `restore` refuses. Put it back first, then this table again. Until then each release run ends red |
-
-**After the cutover**, by hand: the switch closed (section 5); `gh workflow disable production.yml`; end any run that goes on
-(`gh run list --workflow production.yml --limit 5`, `gh run cancel <id>`, wait until it has ended) and go on only when the
-read at the top names no run that may still write the domain; `bun scripts/production-domain.ts restore`; then read at the top
-again, and as a visitor: the old site answers, `/_serverFn/x` is 403. The docket's database keeps its sign-ups.
-
-**A bad later release** does not need the old site: disable the workflow, end any run, and roll the Worker back to the version
-before (`VERSION` from the first command):
+**A bad release:** disable the workflow (`gh workflow disable production.yml`), end any run that goes on (`gh run list
+--workflow production.yml --limit 5`, `gh run cancel <id>`, wait until it has ended), close the switch (section 5) if needed,
+and either redeploy the previous commit (re-run its last green run, or revert in a pull request) or roll the Worker back to
+the version before (`VERSION` from the first command):
 
 ```sh
 SCRIPT="/accounts/$ACCOUNT/workers/scripts/civic-docket-production"
@@ -417,16 +350,14 @@ cf "$SCRIPT/deployments" | jq -c '.result.deployments[:6][] | {created_on, versi
 cf "$SCRIPT/deployments" --data "{\"strategy\":\"percentage\",\"versions\":[{\"percentage\":100,\"version_id\":\"$VERSION\"}]}" | jq -c '.success, .errors'
 ```
 
-Migrations and data are not rolled back. **Bad data** is replaced by loading the earlier file again (`--shrink` if it is much
-smaller); D1's [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) is the last resort, because it takes
-sign-ups back too.
+Enable the workflow again once the cause is fixed. Migrations and data are not rolled back. **Bad data** is replaced by
+loading the earlier file again (`--shrink` if it is much smaller); D1's [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
+is the last resort, because it takes sign-ups back too.
 
-**Going forward again** after the domain was given back by hand from a finished cutover: a push, or a re-run of a finished
-run, refuses to move it. Enable the workflow, and merge a pull request that sets `CUTOVER_SINCE` (`scripts/production-domain.ts`)
-to a time after the give-back, and `FIRST_RUN` to the number its own run will have; its card says that it moves the domain. After an automatic give-back nothing is needed.
+**The block is gone.** Put it back in the dashboard. The release check fails on the domain until then.
 
-**The domain is on no Worker.** The run refuses. Attach it to the Worker that should serve
-(`PUT /accounts/{account}/workers/domains` with `hostname`, `service`, `zone_id`), then read it back.
+**The domain is on no Worker.** Attach it again by deploying production (`alchemy.run.ts` declares it), then read it back
+with `bun run check:production https://civicobservatory.com release`.
 
 ## 8. Later releases
 
@@ -443,11 +374,11 @@ before the new version serves, so it must be safe for the version still running.
 
 ## 10. Retiring the old Worker
 
-Not before 14 days after the launch, on a card of its own, because it deletes things: the old Worker, its data, its sign-in and
-payment vendors' projects, and the environment's older secrets. Its pull request first takes the cutover's steps and the
-give-back out of `production.yml` and `production-domain.ts`, so that no later run can name a Worker that is gone (GitHub does
-not keep run records for ever). The block goes last, if at all; whoever removes it also changes `check-production.ts`, which
-expects 403 on the domain.
+The one-time cutover finished on 2026-12-17 and `civicobservatory.com` is served by `civic-docket-production`. The cutover's
+steps, the give-back and `scripts/production-domain.ts` are gone from `production.yml` and the scripts, so no later run can
+name the old Worker. What remains is the deletions, on a card of their own, because they delete things: the old Worker, its
+data, its sign-in and payment vendors' projects, and the environment's older secrets. The block goes last, if at all;
+whoever removes it also changes `check-production.ts`, which expects 403 on `/_serverFn`.
 
 ## 11. The contact address
 
@@ -469,8 +400,6 @@ reads a push's workflows from the commit that was pushed. This branch is never p
 
 - merges the docket's branch into `main`, with `stack/` and `.github/workflows/production.yml` in it. Its own merge commit
   is the first push that carries the workflow, and it changes `stack/`, so it starts the first run;
-- leaves `CUTOVER_SINCE` at a time before the merge and `FIRST_RUN` at 1: the workflow is new, so GitHub numbers its runs from 1
-  (`gh run list --workflow production.yml` lists none before the merge);
 - changes the root `README.md`, which still says that no merge deploys.
 
 `production.yml` starts only for pushes that change `stack/**` or the workflow itself

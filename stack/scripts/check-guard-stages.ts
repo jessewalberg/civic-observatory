@@ -27,7 +27,6 @@ const same = (one: unknown, other: unknown) =>
 
 function singleStageFacts(
 	live: Declared,
-	first: Declared,
 	preview_: Declared,
 ): [string, boolean][] {
 	return [
@@ -36,13 +35,6 @@ function singleStageFacts(
 			live.name === "civic-docket-production" &&
 				live.domain === "civicobservatory.com" &&
 				live.workersDev === false,
-		],
-		[
-			"production, the first cutover's first apply: the same stage without the domain, on workers.dev without version previews",
-			first.domain === null &&
-				same(first.workersDev, { enabled: true, previewsEnabled: false }) &&
-				same(first.resources, live.resources) &&
-				same(first.env, live.env),
 		],
 		[
 			"production: public, with no Access application, policy or token",
@@ -160,11 +152,10 @@ export function stageFacts(
 	root: string,
 	head: string,
 	live: Declared,
-	first: Declared,
 	preview_: Declared,
 ): [string, boolean][] {
 	return [
-		...singleStageFacts(live, first, preview_),
+		...singleStageFacts(live, preview_),
 		...sharedStageFacts(root, head, live, preview_),
 	];
 }

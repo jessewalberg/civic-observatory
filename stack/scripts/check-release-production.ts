@@ -31,50 +31,40 @@ export { CALL } from "./check-release-red-a";
 
 const both =
 	(first: Breaks, second: Breaks): Breaks =>
-	(path, reply, method) =>
-		second(path, first(path, reply, method), method);
+	(path, reply, method, accept) =>
+		second(path, first(path, reply, method, accept), method, accept);
 
 function buildGreenProductionCases(
 	through: (breaks: Breaks) => () => Promise<string>,
-	same: Breaks,
 	blocked: Breaks,
 	plain: string,
-	expectEnv: Record<string, string>,
 ): Case[] {
 	const BUILT =
 		"passes on the Worker as Alchemy builds it, on more than 300 items, bound as";
-	const before = { mode: "cutover", where: "workers.dev", env: expectEnv };
-	const domain = { where: ORIGIN, env: { PLAIN_ORIGIN: plain, ...expectEnv } };
+	const domain = {
+		mode: "release",
+		where: ORIGIN,
+		env: { PLAIN_ORIGIN: plain },
+	};
+	const onTheDomain = (breaks: Breaks) => through(both(blocked, breaks));
 	return [
 		{
-			...before,
-			name: `check-production cutover (before the move): ${BUILT} production`,
-			url: through(same),
-			says: `nothing is under ${OLD_FUNCTIONS}`,
-			passes: true,
-		},
-		{
 			...domain,
-			name: `check-production cutover (on the domain): ${BUILT} production, behind the zone's block`,
-			mode: "cutover",
+			name: `check-production release: ${BUILT} production, behind the zone's block`,
 			url: through(blocked),
 			says: `the zone still blocks ${OLD_FUNCTIONS}`,
 			passes: true,
 		},
 		{
 			...domain,
-			env: { PLAIN_ORIGIN: plain },
 			name: "check-production release: passes with another release of the data",
-			mode: "release",
 			url: through(both(blocked, docket({ release: 7 }))),
 			says: "the zone still blocks",
 			passes: true,
 		},
 		{
 			...domain,
-			env: { PLAIN_ORIGIN: plain },
 			name: "check-production release: passes with sign-up open",
-			mode: "release",
 			url: through(
 				both(
 					blocked,
@@ -85,23 +75,23 @@ function buildGreenProductionCases(
 			passes: true,
 		},
 		{
-			...before,
+			...domain,
 			name: "check-production: passes with the zone's hidden crawler link, and says so",
-			url: through(at(ITEM, text("</body>", `${LABYRINTH}</body>`))),
+			url: onTheDomain(at(ITEM, text("</body>", `${LABYRINTH}</body>`))),
 			says: "note: the zone added its hidden crawler link to 10 pages",
 			passes: true,
 		},
 		{
-			...before,
+			...domain,
 			name: "check-production: passes with that link right after the body's start, where it was seen",
-			url: through(at("/terms", text(/<body[^>]*>/, `$&${LABYRINTH}`))),
+			url: onTheDomain(at("/terms", text(/<body[^>]*>/, `$&${LABYRINTH}`))),
 			says: "note: the zone added its hidden crawler link to 1 pages",
 			passes: true,
 		},
 		{
-			...before,
+			...domain,
 			name: "check-production: passes with a town's clerk in a page's own text",
-			url: through(
+			url: onTheDomain(
 				at(
 					ITEM,
 					text(
@@ -116,66 +106,29 @@ function buildGreenProductionCases(
 	];
 }
 
-function buildReachableAndCliCases(
+function buildCliCases(
 	through: (breaks: Breaks) => () => Promise<string>,
 	same: Breaks,
-	blocked: Breaks,
-	domain: { where: string; env: Record<string, string> },
 ): Case[] {
-	return [
-		{
-			...domain,
-			name: "check-production reachable: passes when the zone answers this machine and blocks",
-			mode: "reachable",
-			url: through(blocked),
-			says: "answers this machine: 200; the zone blocks",
-			passes: true,
-		},
-		{
-			...domain,
-			name: "check-production reachable: fails when the zone challenges this machine",
-			mode: "reachable",
-			url: () =>
-				listen(async () => ({
-					status: 403,
-					headers: { "cf-mitigated": "challenge" },
-					body: "",
-				})),
-			says: "Nothing was moved",
-		},
-		{
-			...domain,
-			name: "check-production reachable: fails when the block is gone",
-			mode: "reachable",
-			url: through(same),
-			says: "the zone's block is gone. Nothing was moved.",
-		},
-		...(
+	return (
+		[
+			["a mode there is not", ORIGIN, "later", "The last argument is"],
 			[
-				["a mode there is not", ORIGIN, "later", "The last argument is"],
-				[
-					"the new Worker's address after the move",
-					"workers.dev",
-					"release",
-					"The last argument is",
-				],
-				[
-					"another site",
-					"https://vrooplex.example",
-					"release",
-					"Use: bun scripts/check-production.ts",
-				],
-			] as const
-		).map(
-			([name, where, mode, says]): Case => ({
-				name: `check-production refuses ${name}`,
-				where,
-				mode,
-				url: through(same),
-				says,
-			}),
-		),
-	];
+				"another site",
+				"https://vrooplex.example",
+				"release",
+				"Use: bun scripts/check-production.ts",
+			],
+		] as const
+	).map(
+		([name, where, mode, says]): Case => ({
+			name: `check-production refuses ${name}`,
+			where,
+			mode,
+			url: through(same),
+			says,
+		}),
+	);
 }
 
 function buildDomainAndCliCases(
@@ -184,9 +137,12 @@ function buildDomainAndCliCases(
 	blocked: Breaks,
 	plain: string,
 	served: string,
-	expectEnv: Record<string, string>,
 ): Case[] {
-	const domain = { where: ORIGIN, env: { PLAIN_ORIGIN: plain, ...expectEnv } };
+	const domain = {
+		mode: "release",
+		where: ORIGIN,
+		env: { PLAIN_ORIGIN: plain },
+	};
 	const domainRed: [string, string, Breaks, Record<string, string>][] = [
 		["the zone's block is gone", "THE ZONE'S BLOCK IS GONE", same, {}],
 		[
@@ -226,19 +182,25 @@ function buildDomainAndCliCases(
 		],
 	];
 	return [
-		...domainRed.flatMap(([name, says, breaks, env]): Case[] =>
-			["cutover", "release"].map((mode) => ({
+		...domainRed.map(
+			([name, says, breaks, env]): Case => ({
 				...domain,
 				env: { ...domain.env, ...env },
-				name: `check-production ${mode} on the domain fails when ${name}`,
-				mode,
+				name: `check-production release on the domain fails when ${name}`,
 				url: through(breaks),
 				says,
-			})),
+			}),
 		),
-		...buildReachableAndCliCases(through, same, blocked, domain),
+		...buildCliCases(through, same),
 	];
 }
+
+const plainOrigin = () =>
+	listen(async () => ({
+		status: 308,
+		headers: { Location: `${ORIGIN}/?kind=decision` },
+		body: "",
+	}));
 
 export async function productionCases(
 	worker: () => BuiltWorker,
@@ -259,18 +221,12 @@ export async function productionCases(
 		headers: {},
 		body: "blocked",
 	}));
-	const plain = await listen(async () => ({
-		status: 308,
-		headers: { Location: `${ORIGIN}/?kind=decision` },
-		body: "",
-	}));
+	const plain = await plainOrigin();
 	const served = await listen(async () => ({
 		status: 200,
 		headers: {},
 		body: "",
 	}));
-	const towns = readBundleFile().towns.length;
-	const expectEnv = { EXPECT_DOCKET: `1:${items}:${towns}` };
 	const large = enlarged(readBundleFile(), LEAST);
 	const small = `/item/${large.items.map(({ id }) => id).sort()[5]}`;
 	const smallAt = 4 + large.towns.length + 6;
@@ -282,23 +238,27 @@ export async function productionCases(
 		(path, reply, method) =>
 			method === "HEAD" && path === small ? { ...reply, status: code } : reply;
 	const red = [
-		...buildRedGroupA(items, towns, ofKind, smallAt, same, oneHead),
-		...buildRedGroupB(small, smallAt, blocked),
+		...buildRedGroupA(items, ofKind, smallAt, oneHead),
+		...buildRedGroupB(small, smallAt),
 	];
-	const before = { mode: "cutover", where: "workers.dev", env: expectEnv };
+	const domain = {
+		mode: "release",
+		where: ORIGIN,
+		env: { PLAIN_ORIGIN: plain },
+	};
 	return [
-		...buildGreenProductionCases(through, same, blocked, plain, expectEnv),
+		...buildGreenProductionCases(through, blocked, plain),
 		...red.map(
-			([name, says, breaks, env = expectEnv]): Case => ({
-				...before,
+			([name, says, breaks, env = {}]): Case => ({
+				...domain,
 				name: `check-production fails when ${name}`,
-				url: through(breaks),
-				env,
+				url: through(both(blocked, breaks)),
+				env: { ...domain.env, ...env },
 				says,
 			}),
 		),
-		...settleCases(before, through, small, smallAt, expectEnv),
-		...buildDomainAndCliCases(through, same, blocked, plain, served, expectEnv),
+		...settleCases(domain, through, blocked, small, smallAt),
+		...buildDomainAndCliCases(through, same, blocked, plain, served),
 	];
 }
 
@@ -352,20 +312,29 @@ export const OTHER_DATA: {
 	},
 ];
 
-export function dataCases(
+export async function dataCases(
 	worker: () => BuiltWorker,
 	name: string,
-	bundle: BundleFile,
 	red: [string, string, Breaks][],
-): Case[] {
+): Promise<Case[]> {
+	const plain = await plainOrigin();
 	const common = {
-		mode: "cutover",
-		where: "workers.dev",
-		env: { EXPECT_DOCKET: `1:${bundle.items.length}:${bundle.towns.length}` },
+		mode: "release",
+		where: ORIGIN,
+		env: { PLAIN_ORIGIN: plain },
 	};
+	const blocked: Breaks = at(OLD_CALL, () => ({
+		status: 403,
+		headers: {},
+		body: "blocked",
+	}));
 	const through = (breaks: Breaks) => () =>
 		listen(async (asked) =>
-			breaks(asked.path, await fromWorker(worker(), asked), asked.method),
+			both(blocked, breaks)(
+				asked.path,
+				await fromWorker(worker(), asked),
+				asked.method,
+			),
 		);
 	return [
 		{
@@ -387,11 +356,11 @@ export function dataCases(
 }
 
 function settleCases(
-	before: { mode: string; where: string },
+	domain: { mode: string; where: string; env: Record<string, string> },
 	through: (breaks: Breaks) => () => Promise<string>,
+	blocked: Breaks,
 	small: string,
 	smallAt: number,
-	expectEnv: Record<string, string>,
 ): Case[] {
 	const stale: Breaks = (path, reply, method) =>
 		method === "HEAD" && path === small
@@ -412,10 +381,10 @@ function settleCases(
 		["", 4_000, stale],
 		[" after a first round that outlasts the plain window", 5_000, slowFirst()],
 	].map(([how, window, breaks]) => ({
-		...before,
+		...domain,
 		name: `${name}${how}`,
-		url: through(breaks as Breaks),
-		env: { ...expectEnv, STACK_SETTLE_LOCAL_MS: String(window) },
+		url: through(both(blocked, breaks as Breaks)),
+		env: { ...domain.env, STACK_SETTLE_LOCAL_MS: String(window) },
 		says: `page ${smallAt} of the sitemap: x-commit-sha is another commit`,
 		within: SETTLE_WITHIN_MS,
 	}));

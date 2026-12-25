@@ -39,11 +39,7 @@ export const emptied = (reply: Reply) => ({
 
 export type RedEntry = [string, string, Breaks, Record<string, string>?];
 
-function buildHealthRed(
-	items: number,
-	towns: number,
-	same: Breaks,
-): RedEntry[] {
+function buildHealthRed(): RedEntry[] {
 	return [
 		[
 			"another commit answers",
@@ -77,41 +73,19 @@ function buildHealthRed(
 			docket({ release: "one" }),
 		],
 		[
+			"a release has half an item",
+			"no release is loaded",
+			docket({ items: 300.5 }),
+		],
+		[
 			"the release has 299 items",
 			`has 299 items, fewer than ${LEAST}`,
 			docket({ items: 299 }),
-			{},
-		],
-		[
-			"another release than the one the wait saw answers",
-			"not the one the wait saw (release 1,",
-			docket({ release: 2 }),
-		],
-		[
-			"the release has one item more than the wait saw",
-			`not the one the wait saw (release 1, ${items} items)`,
-			docket({ items: items + 1 }),
-		],
-		[
-			"the release has another number of towns",
-			"not the one the wait saw",
-			docket({ towns: towns + 1 }),
-		],
-		[
-			"sign-up is open at the cutover",
-			"sign-up is open",
-			at("/api/health", text('"signup":"closed"', '"signup":"open"')),
 		],
 		[
 			"sign-up has no state",
 			"sign-up is unstated",
 			at("/api/health", text('"signup":"closed"', '"other":0')),
-		],
-		[
-			"what the wait saw is unreadable",
-			"EXPECT_DOCKET is unreadable",
-			same,
-			{ EXPECT_DOCKET: PROSE },
 		],
 		[
 			"the health report is somebody else's words",
@@ -450,14 +424,12 @@ function buildExternalScriptRed(): RedEntry[] {
 
 export function buildRedGroupA(
 	items: number,
-	towns: number,
 	ofKind: number,
 	smallAt: number,
-	same: Breaks,
 	oneHead: (code: number) => Breaks,
 ): RedEntry[] {
 	return [
-		...buildHealthRed(items, towns, same),
+		...buildHealthRed(),
 		...buildItemAndListRed(),
 		...buildFilterRed(items, ofKind),
 		...buildPageMetaRed(),

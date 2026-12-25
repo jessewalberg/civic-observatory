@@ -4,14 +4,9 @@
 # (Rollback) without stopping the pull-request checks in deploy.yml. A push that
 # changes nothing of the docket does not start it.
 #
-# The first run deploys the new Worker beside the old one, waits for the operator to
-# load the data, checks it on its own address, moves civicobservatory.com to it and
-# checks it there, and gives the domain back if anything fails. A run that ended after
-# its move and did not succeed, because its runner died for example, is carried on by
-# the next run. Every later run redeploys and checks: it never touches the domain, the
-# data or the sign-up switch. stack/scripts/production-domain.ts tells them apart by
-# GitHub's own records. Where those show neither, or a domain write that may still
-# land, a run refuses before it changes anything.
+# Every run checks, deploys with the domain declared, and checks
+# https://civicobservatory.com serves this commit. It never touches the data or the
+# sign-up switch.
 #
 # No run reads or writes a firewall rule or a DNS record.
 #
@@ -36,12 +31,9 @@ jobs:
     name: Production
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    # The first run waits up to an hour for the load.
-    timeout-minutes: 120
+    timeout-minutes: 45
     permissions:
       contents: read
-      # The inspection reads whether an earlier run already finished the cutover.
-      actions: read
     environment:
       name: production
       url: https://civicobservatory.com
@@ -101,64 +93,10 @@ jobs:
       # Alchemy builds from source, so nothing built above is released.
       - name: Remove the local build
         run: rm -rf dist
-      # ---- read only ----
-      # `cutover`: no run has finished it. `move`: and the old Worker still holds the
-      # domain, so this run moves it. `carries_on`: and an earlier run moved it.
-      - name: Inspect civicobservatory.com and the earlier runs (read only)
-        id: inspect
-        run: bun scripts/production-domain.ts inspect
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN }}
-          GITHUB_TOKEN: ${{ github.token }}
-      # ---- first cutover only, while the old Worker holds the domain ----
-      - name: First cutover - this runner can read the live site
-        if: steps.inspect.outputs.move == 'true'
-        run: bun scripts/check-production.ts https://civicobservatory.com reachable
-      # Alchemy refuses a hostname another Worker holds.
-      - name: First cutover - deploy civic-docket-production with the domain unmanaged
-        if: steps.inspect.outputs.move == 'true'
-        run: bun run deploy:production:ci
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN }}
-          PRODUCTION_DOMAIN: unmanaged
-      - name: First cutover - wait for the operator's load (up to 60 minutes)
-        id: load
-        if: steps.inspect.outputs.move == 'true'
-        run: bun scripts/await-docket.ts
-        env:
-          WORKERS_SUBDOMAIN: ${{ steps.inspect.outputs.workers_subdomain }}
-      - name: First cutover - check civic-docket-production on workers.dev before it takes traffic
-        if: steps.inspect.outputs.move == 'true'
-        run: bun scripts/check-production.ts workers.dev cutover
-        env:
-          WORKERS_SUBDOMAIN: ${{ steps.inspect.outputs.workers_subdomain }}
-          EXPECT_DOCKET: ${{ steps.load.outputs.docket }}
-      # Later runs find this step, and the give-back, by name in GitHub's record.
-      - name: First cutover - move civicobservatory.com to civic-docket-production
-        id: move
-        if: steps.inspect.outputs.move == 'true'
-        run: bun scripts/production-domain.ts move
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN }}
-      # ---- every release, and a first cutover that did not finish ----
+      # ---- every release ----
       - name: Deploy production (Alchemy, domain declared, workers.dev off)
         run: bun run deploy:production:ci
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN }}
       - name: Check https://civicobservatory.com serves this commit
-        run: bun scripts/check-production.ts https://civicobservatory.com "$CHECK_MODE"
-        env:
-          CHECK_MODE: ${{ steps.inspect.outputs.move == 'true' && 'cutover' || 'release' }}
-          EXPECT_DOCKET: ${{ steps.load.outputs.docket }}
-      # A timeout cancels rather than fails the job; both end here. It gives back what
-      # this run, or the run it carries on, has moved. It ends red while a domain write
-      # of this run may still land, and then no run goes on for an hour.
-      - name: First cutover failed - civicobservatory.com back to civic-observatory
-        if: (failure() || cancelled()) && steps.inspect.outputs.cutover == 'true'
-        run: bun scripts/production-domain.ts restore
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN }}
-          MOVE_OUTCOME: ${{ steps.move.outcome }}
-          MOVE_ASKED: ${{ steps.move.outputs.asked }}
-          MOVE_UNANSWERED: ${{ steps.move.outputs.unanswered }}
-          CARRIES_ON: ${{ steps.inspect.outputs.carries_on }}
+        run: bun scripts/check-production.ts https://civicobservatory.com release

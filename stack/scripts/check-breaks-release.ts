@@ -10,7 +10,6 @@ import {
 	LOAD,
 	LOG,
 	load,
-	MOVE,
 	REMOTE,
 	type ReleaseBreak,
 	RUN,
@@ -134,20 +133,6 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 		"vite.config.ts",
 		'process.env.WORKERS_CI === "1"',
 		'process.env.WORKERS_CI === "never"',
-	),
-	guard(
-		"the domain may be moved by anybody",
-		"domain move, no CI at all",
-		MOVE,
-		"	if (run === move) assertProductionJob(told`The move runs`);\n",
-		"",
-	),
-	guard(
-		"another GitHub is found out after the first call",
-		"domain, GITHUB_API_URL at",
-		MOVE,
-		"	GITHUB();\n	const token",
-		"	const token",
 	),
 	// The remote load.
 	load(
@@ -489,22 +474,6 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 		/"strange": \[\s*"/,
 	),
 	release(
-		"a stranger's Worker is named",
-		"another Worker holds the domain",
-		MOVE,
-		": told`a Worker this file does not know`;",
-		": (DOMAIN.constructor as unknown as { matching: (text: string, shapes: RegExp[]) => Line }).matching(attachment.service, [/[^]*/]);",
-		/"strange": \[\s*"/,
-	),
-	release(
-		"a step of an earlier run is named as GitHub has it",
-		"GitHub's names of an earlier run's steps are its own",
-		MOVE,
-		"${word(bad.name, told`another step`)}",
-		"${(DOMAIN.constructor as unknown as { matching: (text: string, shapes: RegExp[]) => Line }).matching(bad.name, [/[^]*/])}",
-		/"strange": \[\s*"/,
-	),
-	release(
 		"a header's value is printed",
 		"a page may be framed",
 		LIVE,
@@ -513,16 +482,8 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 		/words that are not ours: \S/,
 	),
 	release(
-		"the subdomain is an output nobody masked",
-		"the load never comes",
-		MOVE,
-		"	mask(subdomain);\n",
-		"",
-		/"leaks": \[\s*"rehearsal-subdomain/,
-	),
-	release(
 		"Alchemy's own output is not filtered",
-		"the first apply fails",
+		"the apply fails: the check is not run",
 		INFRA,
 		'const inPublic = process.env.GITHUB_ACTIONS === "true";',
 		"const inPublic = false;",
@@ -530,43 +491,12 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 	),
 	release(
 		"a failed apply does not say what to do",
-		"the first apply fails",
+		"the apply fails: the check is not run",
 		INFRA,
 		"		if (code !== 0)\n			say(",
 		"		if (code > 1e9)\n			say(",
 	),
 	// The block.
-	release(
-		"the domain is moved whatever the block is",
-		"somebody takes the block away before the move",
-		MOVE,
-		`	const block = await readBlock();
-	if (block !== "on")`,
-		`	const block: string = await readBlock();
-	if (block === "never")`,
-	),
-	release(
-		"the domain is given back whatever the block is",
-		"the live check fails after somebody took the block away",
-		MOVE,
-		'if ((await readBlock(3)) === "gone")',
-		'if (((await readBlock(3)) as string) === "never")',
-		/the old Worker serves without the block/,
-	),
-	release(
-		"a zone that does not answer is one that blocks",
-		"the zone answers nothing",
-		MOVE,
-		'if (moves && block !== "on")',
-		'if (moves && block === "gone")',
-	),
-	release(
-		"a challenge is taken for the block",
-		"the zone challenges where it blocked",
-		MOVE,
-		'	if (answer.headers.has("cf-mitigated")) return "unread";\n',
-		"",
-	),
 	release(
 		"a block that is gone does not fail the check",
 		"check-production release on the domain fails when the zone's block is gone",
@@ -576,50 +506,13 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 					!old.headers.has("cf-mitigated")`,
 		"? old.status > 0",
 	),
-	release(
-		"a block that is gone is found after the move alone",
-		"check-production reachable: fails when the block is gone",
-		LIVE,
-		`old.status !== 403 ||
-		old.headers.has("cf-mitigated") ||
-		old.headers.has("x-commit-sha")`,
-		"old.status === 999",
-	),
 	// The load, waited for.
 	release(
-		"the wait takes any commit's data",
-		"another commit's report names the data",
-		"scripts/await-docket.ts",
-		"	if (stated !== expected) return told`another commit's report`;\n",
-		"",
-	),
-	release(
-		"the wait takes any Worker's data",
-		"another commit names the data",
-		"scripts/await-docket.ts",
-		"		return told`HTTP ${response.status}, ${said ? commit(said) : told`not the docket`}`;",
-		"		void said;",
-	),
-	release(
-		"the wait takes any number of items",
-		"the load has 299 items",
-		"scripts/await-docket.ts",
-		"if (docket.items < MIN_ITEMS)",
-		"if (docket.items < 1)",
-	),
-	release(
 		"half a release counts as one",
-		"the load is half stated",
+		"check-production fails when a release has half an item",
 		"scripts/docket-health.ts",
 		'typeof value === "number" && Number.isInteger(value) && value > 0;',
 		'typeof value === "number";',
-	),
-	release(
-		"another release of the data than the one the wait saw is served",
-		"another release of the data is loaded after the move",
-		LIVE,
-		"JSON.stringify(before) === JSON.stringify(docket),",
-		"before.release > 0,",
 	),
 	// Access's own cookie, before the preview alone.
 	release(
@@ -658,7 +551,7 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 		'!cookie.startsWith("CF_Authorization=")',
 	),
 	release(
-		"Access's cookie is let through before the move",
+		"Access's cookie is let through where no Access is",
 		"check-production fails when a page sets Access's cookie, where no Access is",
 		LIVE,
 		'!preview || !cookie.startsWith("CF_Authorization=")',
@@ -808,7 +701,7 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 	),
 	release(
 		"the old function path's 404 may be anybody's",
-		"the old function path's 404 is another commit's",
+		"check-production preview fails when the old function path's 404 is another commit's",
 		LIVE,
 		"	if (onDomain) clean(old);\n	else ours(old);\n",
 		"	clean(old);\n",
@@ -851,101 +744,7 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 		`				!outside.headers.has("x-commit-sha") || outside.status === 200,
 			told\`/ answered`,
 	),
-	// What GitHub's record says, and the domain.
-	release(
-		"a domain call nobody confirmed is not waited out",
-		"59 minutes ago the give-back failed: a run refuses",
-		MOVE,
-		"const MAY_LAND_MS = 60 * 60_000;",
-		"const MAY_LAND_MS = 60;",
-	),
-	release(
-		"a run that GitHub does not list yet is not missed",
-		"not yet the later one that finished",
-		MOVE,
-		"if (gap >= 0)",
-		"if (gap >= 1e9)",
-	),
-	release(
-		"a history that has lost its beginning is taken for whole, with the old Worker",
-		"a push after the domain was given back by hand, and GitHub’s list has lost its beginning",
-		MOVE,
-		"if (numbers.length > 0 && numbers[0] !== FIRST_RUN)",
-		"if (numbers.length > 1e9)",
-		/domain to new/,
-	),
-	release(
-		"a history that has lost its beginning is taken for whole, with the new Worker",
-		"GitHub’s list has lost its beginning, where a run finished the cutover, and has one that moved the domain",
-		MOVE,
-		"if (numbers.length > 0 && numbers[0] !== FIRST_RUN)",
-		"if (numbers.length > 1e9)",
-		/domain to old/,
-	),
-	release(
-		"a successful run before the first that counts finishes the cutover",
-		"the successful run GitHub lists is one before the first that counts",
-		MOVE,
-		"counted.some((number) => number >= FIRST_RUN)",
-		"counted.some((number) => number >= -1e9)",
-	),
-	release(
-		"a successful run that is counted and not listed is none",
-		"GitHub counts a successful run and lists none",
-		MOVE,
-		"if (succeeded.total_count > counted.length || counted.some(Number.isNaN))",
-		"if (counted.some(Number.isNaN))",
-	),
-	release(
-		"a list that is cut short is taken for whole",
-		"GitHub counts two runs and lists one",
-		MOVE,
-		"if (entries.size !== total)",
-		"if (entries.size > total)",
-	),
-	release(
-		"a run gives back what it has not moved",
-		"somebody moves the domain by hand",
-		MOVE,
-		'!tried && process.env.CARRIES_ON !== "true"',
-		'!tried && process.env.CARRIES_ON === "never"',
-	),
-	release(
-		"the domain is read back as anybody's",
-		"the move takes effect but the listing lags past a minute",
-		MOVE,
-		"if (now?.service === service) return now;",
-		"if (now) return now;",
-	),
-	release(
-		"a give-back with an unanswered move ends well",
-		"lands after the domain was given back",
-		MOVE,
-		'if (unanswered.writes || process.env.MOVE_UNANSWERED === "true")',
-		"if (unanswered.writes)",
-	),
-	release(
-		"a domain given back by hand is taken again",
-		"a push after the domain was given back by hand",
-		MOVE,
-		"if (legacy && finished)",
-		"if (legacy && !finished && moved)",
-	),
 	// The workflows and the tree.
-	facts(
-		"the wait is left out",
-		/inspect, then the cutover in its order/,
-		RUN,
-		"run: bun scripts/await-docket.ts",
-		"run: echo loaded",
-	),
-	facts(
-		"the deploy token reaches a check",
-		/one secret, the deploy token/,
-		RUN,
-		"          EXPECT_DOCKET: ${{ steps.load.outputs.docket }}\n      # Later",
-		"          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN }}\n          EXPECT_DOCKET: ${{ steps.load.outputs.docket }}\n      # Later",
-	),
 	facts(
 		"a pull request starts the release",
 		/starts on a push to this repository's main/,
@@ -955,7 +754,7 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 	),
 	facts(
 		"the release's GitHub token may write",
-		/no permission but the job's two reads/,
+		/no permission but the job's one read/,
 		RUN,
 		"      contents: read\n",
 		"      contents: write\n",
@@ -982,13 +781,6 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 		"runs-on: self-hosted",
 	),
 	facts(
-		"a step's name a later run looks for is another",
-		/have the names later runs look for/,
-		RUN,
-		"name: First cutover failed - civicobservatory.com back to civic-observatory",
-		"name: Give the domain back",
-	),
-	facts(
 		"a fork's pull request runs with the repository's own rights",
 		/deploy\.yml: its two jobs/,
 		CI,
@@ -1012,8 +804,8 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 	facts(
 		"a script of the release reads the zone's rules",
 		/no script or step of the release has a call/,
-		MOVE,
-		"// The zone's block, from outside only.",
+		"scripts/cloudflare-api.ts",
+		"// The few Cloudflare calls the release and the operator's scripts make themselves",
 		"// GET /zones/x/rulesets",
 	),
 ]);
