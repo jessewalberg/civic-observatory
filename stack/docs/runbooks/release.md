@@ -73,14 +73,14 @@ It says whether the domain serves the commit, and whether the block on `/_server
    | --- | --- |
    | Wider token: the zone's custom firewall rules (dashboard: the zone, Security, Custom rules) | One that blocks paths that start with `/_serverFn`, enabled |
    | `curl -so /dev/null -w '%{http_code}' https://civicobservatory.com/_serverFn/x` and `…/_fn/x` | 403, and not 403 |
-   | `for s in production preview; do cf "/accounts/$ACCOUNT/workers/scripts/civic-docket-$s/settings" \| jq '.errors[0].code'; done` | 10007 twice: neither name is taken (after the rehearsal, only `production`'s) |
-   | `cf "/accounts/$ACCOUNT/workers/scripts" \| jq '[.result[].id \| select(startswith("civic-docket"))]'` | None; after the rehearsal the preview's alone. `civic-docket-load` is never among them (section 6) |
-   | `cf "/accounts/$ACCOUNT/d1/database?per_page=100" \| jq '[.result[].name \| select(startswith("civic-docket"))]'` | No production database |
+   | `for s in production preview; do cf "/accounts/$ACCOUNT/workers/scripts/civic-docket-$s/settings" \| jq '.errors[0].code'; done` | `null` for `production` (it exists and serves the domain); `preview`'s is 10007 unless a preview is up |
+   | `cf "/accounts/$ACCOUNT/workers/scripts" \| jq '[.result[].id \| select(startswith("civic-docket"))]'` | `civic-docket-production`, and the preview's only while one is up. `civic-docket-load` is never among them (section 6) |
+   | `cf "/accounts/$ACCOUNT/d1/database?per_page=100" \| jq '[.result[].name \| select(startswith("civic-docket"))]'` | The production database, one, the same one the stage already binds; a second means a create slipped through |
    | Every Worker's settings, `bindings[] \| select(.type == "ratelimit")` | None uses namespace 860301 or 860311 (two bindings with one ID share their counts) |
    | **Workers Builds** of `civic-observatory` (dashboard: the Worker, Settings, Builds; the API wants a user's token) | Not connected. A connected repository deploys `main` by itself. If it is, its disconnect is a step of the card. `vite.config.ts` here refuses to build in it |
    | Wider token: `cf "/zones/$ZONE/settings/rum" \| jq .result.value`, or the zone's Web Analytics page | It is on: the page-speed script is added to pages asked for with `Accept: text/html`. The docket's pages say `no-transform`, which forbids it, and the release check asks that way and fails on it. Turn nothing on |
    | The zone's AI Labyrinth (Security, Settings, Bot traffic) | On 2026-11-25 one anonymous page of the old site carried its hidden link (`/cdn-cgi/content?id=…`, to a plain `curl`, not to a browser and not to the release check). It loads and runs nothing. The release check lets exactly that link pass, once a page: that host and path, an ID of that shape, its five attributes, its hidden style, no text. Anything else, or a second one, fails it. It says how many pages had it |
-   | `bun run plan:production` | 3 to create (`Database`, `SignupClientKey`, `Website`) with their bindings; no update, replace or delete, no Access application. The domain is declared |
+   | `bun run plan:production` | The existing `Database`, `SignupClientKey` and `Website`, and nothing to create, replace or delete: a routine release updates `Website` alone (its code and `APP_RELEASE`). A create of any of them, above all `Database`, means the stage lost its state: **stop**. No Access application. The domain is declared |
    **The repository's settings that the release rests on**, read in GitHub before the card, because the workflow's file cannot
    state them:
 
@@ -226,8 +226,7 @@ deploys and checks the live site.
 repository's own (`scripts/public-log.ts`): which call, by a name of ours; the HTTP status; numeric error codes; counts, our commit,
 instants; what it means for the run, and what to do. Never a provider's words: no message, no body, no header's value, no name of a
 Worker, a person, a project or a path that is not one this file knows. A sentence can only be made of text written in these
-scripts and of values of those kinds. The `workers.dev` subdomain travels between steps as an output and is masked
-(`::add-mask::`) before it is written. Alchemy's output passes a list of allowed lines (`scripts/alchemy-output.ts`: the stage, our
+scripts and of values of those kinds. No step reads or prints the account's `workers.dev` subdomain. Alchemy's output passes a list of allowed lines (`scripts/alchemy-output.ts`: the stage, our
 resources by name, its own status words, counts, durations, our commit); the rest is replaced by how many lines are not shown. An
 error nobody caught is printed as its class alone. `check:release` gives every field of every answer, and Alchemy's text, words that
 occur nowhere in these scripts, in 4xx, 429 and 5xx, in failures and in cancelled steps, and compares every word of the whole
@@ -357,7 +356,8 @@ is the last resort, because it takes sign-ups back too.
 **The block is gone.** Put it back in the dashboard. The release check fails on the domain until then.
 
 **The domain is on no Worker.** Attach it again by deploying production (`alchemy.run.ts` declares it), then read it back
-with `bun run check:production https://civicobservatory.com release`.
+with `APP_RELEASE=<the deployed commit, all 40 characters> bun run check:production https://civicobservatory.com release`
+(as in section 4).
 
 ## 8. Later releases
 
@@ -394,6 +394,9 @@ Before the card can say that the site is ready:
    in spam; the owner answers one. Write the date into the record, never the mailbox.
 
 ## 12. Turning it on (the launch pull request, C4)
+
+**Done.** `production.yml` is on `main` and the cutover finished on 2026-12-17 (section 10). This section is the record of
+how it was turned on; nothing in it is a step any more.
 
 `production.yml` is in this branch and starts on a push to `main`, so nothing starts it until its file is on `main`: GitHub
 reads a push's workflows from the commit that was pushed. This branch is never pushed to `main`. The launch pull request:

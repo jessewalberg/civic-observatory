@@ -746,6 +746,13 @@ export const RELEASE_BREAKS: ReleaseBreak[] = withSettleBreaks([
 	),
 	// The workflows and the tree.
 	facts(
+		"the deploy token reaches a check",
+		/one secret, the deploy token/,
+		RUN,
+		"        run: bun scripts/check-production.ts https://civicobservatory.com release\n",
+		"        run: bun scripts/check-production.ts https://civicobservatory.com release\n        env:\n          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN }}\n",
+	),
+	facts(
 		"a pull request starts the release",
 		/starts on a push to this repository's main/,
 		RUN,
