@@ -22,7 +22,6 @@ const WORKFLOWS = "jessewalberg/civic-observatory/.github/workflows";
 const COMMIT = "Deploy refused: APP_RELEASE must be HEAD, the full SHA.";
 const ONLY =
 	"Only plan and deploy are allowed for the preview and production stages.";
-const USE_DOMAIN = "Use: bun scripts/production-domain.ts inspect|move|restore";
 const APPROVED = [
 	"--stage",
 	"production",
@@ -36,10 +35,6 @@ export const without = (env: Env, ...names: string[]): Env =>
 	);
 
 export const guardArgs = (...args: string[]) => ["scripts/infra.ts", ...args];
-export const domainArgs = (...args: string[]) => [
-	"scripts/production-domain.ts",
-	...args,
-];
 export const directArgs = (stage: string, ...args: string[]) => [
 	"node_modules/alchemy/bin/cli.js",
 	...args,
@@ -129,12 +124,6 @@ function buildGuardDeployRefusals(
 			args: guardArgs("deploy"),
 			env: job,
 			says: "The production job deploys with --yes.",
-		},
-		{
-			name: "guard, the job, PRODUCTION_DOMAIN=cutover",
-			args: guardArgs("deploy", "--yes"),
-			env: { ...job, PRODUCTION_DOMAIN: "cutover" },
-			says: "Set PRODUCTION_DOMAIN to managed or unmanaged.",
 		},
 		{
 			name: "guard, the job, APP_RELEASE another commit",
@@ -254,12 +243,6 @@ function buildCliRefusals(envs: GuardEnvs): GuardCase[] {
 	const { preview, production, other } = envs;
 	return [
 		{
-			name: "guard, preview with PRODUCTION_DOMAIN",
-			args: guardArgs("deploy", "--yes"),
-			env: { ...preview, PRODUCTION_DOMAIN: "managed" },
-			says: "PRODUCTION_DOMAIN applies only to the production stage.",
-		},
-		{
 			name: "guard, preview, APP_RELEASE another commit",
 			args: guardArgs("deploy", "--yes"),
 			env: { ...preview, APP_RELEASE: other },
@@ -339,40 +322,9 @@ function buildCliRefusals(envs: GuardEnvs): GuardCase[] {
 	];
 }
 
-function buildDomainAndOpsRefusals(
-	envs: GuardEnvs,
-	notTheJob: [string, Env, string][],
-): GuardCase[] {
-	const { base, production, job } = envs;
+function buildOpsRefusals(envs: GuardEnvs): GuardCase[] {
+	const { base } = envs;
 	return [
-		...notTheJob.map(([name, env, why]) => ({
-			name: `domain move, ${name}`,
-			args: domainArgs("move"),
-			env,
-			says: refusedIn("The move runs", why),
-		})),
-		...["rule-off", "rule-on", "block", "toString", ""].map((command) => ({
-			name: `domain "${command}", the job itself`,
-			args: domainArgs(command),
-			env: job,
-			says: USE_DOMAIN,
-		})),
-		...["inspect", "restore"].map((command) => ({
-			name: `domain ${command} without a token`,
-			args: domainArgs(command),
-			env: without(production, "CLOUDFLARE_API_TOKEN"),
-			says: "Set CLOUDFLARE_API_TOKEN",
-		})),
-		...[
-			["CLOUDFLARE_API", "https://elsewhere.example"],
-			["CLOUDFLARE_API", "http://127.0.0.1.example:80"],
-			["GITHUB_API_URL", "http://127.0.0.1.example:80"],
-		].map(([name = "", value = ""]) => ({
-			name: `domain, ${name} at ${value}`,
-			args: domainArgs("inspect"),
-			env: { ...production, [name]: value },
-			says: `${name} may only be the real one or on 127.0.0.1.`,
-		})),
 		...[
 			["load-docket.ts", "no-such-file.json"],
 			["signup-switch.ts", "open"],
@@ -397,22 +349,14 @@ function buildDomainAndOpsRefusals(
 			env: without(base, "CLOUDFLARE_API_TOKEN"),
 			says: "Set CLOUDFLARE_API_TOKEN",
 		},
-		{
-			name: "await-docket.ts, a subdomain that is an address",
-			args: ["scripts/await-docket.ts"],
-			env: { ...job, WORKERS_SUBDOMAIN: "elsewhere.example/x" },
-			says: "Set WORKERS_SUBDOMAIN",
-		},
-		{
-			name: "await-docket.ts, another address",
-			args: ["scripts/await-docket.ts"],
-			env: {
-				...job,
-				WORKERS_SUBDOMAIN: "rehearsal",
-				WORKERS_DEV_ORIGIN: "https://elsewhere.example",
-			},
-			says: "WORKERS_DEV_ORIGIN may only be",
-		},
+		...["https://elsewhere.example", "http://127.0.0.1.example:80"].map(
+			(value) => ({
+				name: `signup-switch.ts, CLOUDFLARE_API at ${value}`,
+				args: ["scripts/signup-switch.ts", "open", ...APPROVED],
+				env: { ...base, CLOUDFLARE_API: value },
+				says: "CLOUDFLARE_API may only be the real one or on 127.0.0.1.",
+			}),
+		),
 		{
 			name: "a build on Cloudflare Workers Builds",
 			args: ["node_modules/vite/bin/vite.js", "build"],
@@ -428,7 +372,7 @@ export function buildGuardCases(envs: GuardEnvs) {
 		...buildGuardDeployRefusals(envs, notTheJob),
 		...buildDirectDeployRefusals(envs, notTheJob),
 		...buildCliRefusals(envs),
-		...buildDomainAndOpsRefusals(envs, notTheJob),
+		...buildOpsRefusals(envs),
 	];
 	const dirty: GuardCase[] = (
 		[
@@ -456,11 +400,6 @@ export function buildGuardCases(envs: GuardEnvs) {
 				"guard, the job, the domain declared",
 				guardArgs("deploy", "--yes"),
 				envs.job,
-			],
-			[
-				"guard, the job, the domain unmanaged",
-				guardArgs("deploy", "--yes"),
-				{ ...envs.job, PRODUCTION_DOMAIN: "unmanaged" },
 			],
 			[
 				"guard, production plan from an agent session",

@@ -10,36 +10,22 @@ import type { BuiltWorker } from "./built-worker";
 export const root = fileURLToPath(new URL("..", import.meta.url));
 export const repository = join(root, "..");
 export const workflows = join(repository, ".github/workflows");
-export const OLD = "civic-observatory";
-export const NEW = "civic-docket-production";
 export const HOST = "civicobservatory.com";
 export const ACCOUNT = "acc0".repeat(8);
 export const OTHER_ACCOUNT = "acc1".repeat(8);
 export const ZONE = "20e0".repeat(8);
-export const ATTACHMENT = "a77a".repeat(8);
 export const TOKEN_ID = "70e1".repeat(8);
-export const RULE = "f1e0".repeat(8);
 export const DATABASE = "dbdbdbdb-1111-4222-8333-dbdbdbdbdbdb";
-export const SUBDOMAIN = "rehearsal-subdomain-9f";
 export const EMAIL = "somebody.private@rehearsal.example";
-export const STRANGER = "a-private-worker-of-the-account";
 export const TOKEN = "cfut_rehearsal0deploy0token0of0nobody";
-export const GITHUB_TOKEN = ["ghs", "rehearsal0github0token0of0nobody"].join(
-	"_",
-);
 export const PRIVATE = [
 	ACCOUNT,
 	OTHER_ACCOUNT,
 	ZONE,
-	ATTACHMENT,
 	TOKEN_ID,
-	RULE,
 	DATABASE,
-	SUBDOMAIN,
 	EMAIL,
-	STRANGER,
 	TOKEN,
-	GITHUB_TOKEN,
 ];
 export const HEAD = execFileSync("git", ["rev-parse", "HEAD"], {
 	cwd: root,
@@ -53,8 +39,6 @@ export const PROSE =
 const OWN_CODE = [
 	...[
 		"infra",
-		"production-domain",
-		"await-docket",
 		"check-production",
 		"check-production-helpers",
 		"check-production-page",
@@ -363,9 +347,7 @@ async function runPool(all: Case[], workers: number) {
 						PATH: process.env.PATH,
 						HOME: process.env.HOME,
 						APP_RELEASE: HEAD,
-						WORKERS_SUBDOMAIN: SUBDOMAIN,
 						GITHUB_ACTIONS: "true",
-						...(where === "workers.dev" ? { WORKERS_DEV_ORIGIN: address } : {}),
 						...(where === ORIGIN ? { SITE_ORIGIN: address } : {}),
 						...env,
 					},
