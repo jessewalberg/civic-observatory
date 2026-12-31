@@ -56,6 +56,7 @@
 	},
 	"trustedDependencies": ["esbuild", "workerd"],
 	"overrides": {
+		"js-yaml": "4.3.3",
 		"seroval": "~1.6.12",
 		"seroval-plugins": "~1.6.12"
 	}
