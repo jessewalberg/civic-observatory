@@ -133,7 +133,7 @@ the same logical IDs (`Database`, `SignupClientKey`, `RequestRecords`, `Website`
 
 | | `preview` | `production` |
 | --- | --- | --- |
-| Worker | `civic-docket-preview`, on workers.dev behind Cloudflare Access, which admits the stage's own service token and nobody else | `civic-docket-production`, on `civicobservatory.com` alone; on workers.dev alone during the first cutover's first apply |
+| Worker | `civic-docket-preview`, on workers.dev behind Cloudflare Access, which admits the stage's own service token and nobody else | `civic-docket-production`, on `civicobservatory.com` alone |
 | Indexing | Disallowed, `noindex` | Allowed |
 | Database | Replaced or dropped with its declaration | Retained, whatever happens to its declaration |
 | Rate limit | 60 calls in 60 s, namespace 860311 | 60 calls in 60 s, namespace 860301 |
@@ -190,7 +190,7 @@ Run from `stack/` with Bun 1.4.4. `vite`, `tsc` and `wrangler` run on Node 24.
 | `unshare -rn bun run check:guard` | What each stage declares, and every way to fall short of the production job: the guard, Alchemy's own command line, the domain and the operator's scripts. Refuses to run with a network. |
 | `bun run check:load` | The remote load, the report and the switch against stand-ins: every refusal, Wrangler's own proxy, lost answers, kills, two loads at once. |
 | `bun run check:release` | `check:production` against the Worker as Alchemy builds it, green and red for each thing; the workflow as data; its own steps against stand-ins, green and in each failure, with every line of their output read for what must not be public. |
-| `bun run check:production <address> <mode>` | What a release run asks of the deployed site: `reachable`, `preview`, `cutover`, `release`. Public requests only. |
+| `bun run check:production <address> <mode>` | What a release run asks of the deployed site: `preview`, `release`. Public requests only. |
 | `bun run check:breaks` | Breaks the app on purpose, one way at a time, in a scratch copy, and expects the checks above to fail. Slow; not in CI. |
 | `bun run screenshots <folder>` | Pictures of the pages, for a person to look at. |
 

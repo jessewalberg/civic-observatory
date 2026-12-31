@@ -2,7 +2,6 @@ import { OLD_FUNCTIONS } from "../src/lib/site";
 import {
 	ACCESS_COOKIE,
 	at,
-	type Breaks,
 	HOST,
 	header,
 	headerOf,
@@ -194,16 +193,6 @@ function buildStaticAndHeadRed(small: string, smallAt: number): RedEntry[] {
 			at("/pricing", header("x-frame-options")),
 		],
 		[
-			"the old function path's 404 has no policy",
-			`${OLD_FUNCTIONS}/x: content-security-policy is missing`,
-			at(OLD_CALL, header("content-security-policy")),
-		],
-		[
-			"the old function path's 404 is another commit's",
-			`${OLD_FUNCTIONS}/x: x-commit-sha is another commit`,
-			at(OLD_CALL, header("x-commit-sha", "7".repeat(40))),
-		],
-		[
 			"a refused call has no HSTS",
 			"strict-transport-security is missing",
 			at(CALL, header("strict-transport-security")),
@@ -236,7 +225,7 @@ function buildStaticAndHeadRed(small: string, smallAt: number): RedEntry[] {
 	];
 }
 
-function buildCallsAndVendorRed(blocked: Breaks): RedEntry[] {
+function buildCallsAndVendorRed(): RedEntry[] {
 	return [
 		[
 			"something blocks the pages' own calls",
@@ -262,11 +251,6 @@ function buildCallsAndVendorRed(blocked: Breaks): RedEntry[] {
 			"the old function path answers",
 			`${OLD_FUNCTIONS} answered 200`,
 			at(OLD_CALL, status(200)),
-		],
-		[
-			"the old function path is blocked where no zone is",
-			`${OLD_FUNCTIONS} answered 403`,
-			blocked,
 		],
 		[
 			"the old function path answers a function",
@@ -316,15 +300,11 @@ function buildCallsAndVendorRed(blocked: Breaks): RedEntry[] {
 	];
 }
 
-export function buildRedGroupB(
-	small: string,
-	smallAt: number,
-	blocked: Breaks,
-): RedEntry[] {
+export function buildRedGroupB(small: string, smallAt: number): RedEntry[] {
 	return [
 		...buildCrawlerRed(),
 		...buildHeaderSecurityRed(),
 		...buildStaticAndHeadRed(small, smallAt),
-		...buildCallsAndVendorRed(blocked),
+		...buildCallsAndVendorRed(),
 	];
 }

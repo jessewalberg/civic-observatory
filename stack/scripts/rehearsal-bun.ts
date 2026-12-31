@@ -19,7 +19,7 @@ const PLAYED = [
 async function play(asked: string[]): Promise<number> {
 	const line = asked.join(" ");
 	if (PLAYED.includes(line)) {
-		if (process.env.CLOUDFLARE_API_TOKEN || process.env.GITHUB_TOKEN)
+		if (process.env.CLOUDFLARE_API_TOKEN)
 			throw new Error(`${line} ran with a credential.`);
 		console.log(`rehearsal: ${line}`);
 		return 0;
@@ -32,9 +32,7 @@ async function play(asked: string[]): Promise<number> {
 			: args;
 	if (
 		tool !== "bun" ||
-		!/^scripts\/(?:infra|check-production|production-domain|await-docket)\.ts$/.test(
-			real[0] ?? "",
-		)
+		!/^scripts\/(?:infra|check-production)\.ts$/.test(real[0] ?? "")
 	)
 		throw new Error(`The rehearsal has no part for: ${line}`);
 	const child = spawn(process.execPath, real, { stdio: "inherit" });

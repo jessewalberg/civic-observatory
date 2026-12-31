@@ -72,14 +72,8 @@ export default Alchemy.Stack(
 					}
 				: {}),
 			// ---- production only ----
-			// Production serves only on its custom domain. The first cutover's apply
-			// leaves custom domains alone and the Worker is checked on workers.dev,
-			// because the old Worker still holds the hostname and Alchemy refuses to
-			// take it; production.yml moves it and applies again with it declared.
 			...(production
-				? infrastructure.productionDomain === "unmanaged"
-					? { workersDev: { enabled: true, previewsEnabled: false } }
-					: { domain: new URL(ORIGIN).hostname, workersDev: false }
+				? { domain: new URL(ORIGIN).hostname, workersDev: false }
 				: {}),
 			// As wrangler.jsonc, which the checks run with; check:guard compares them.
 			compatibility: { date: "2026-01-14", flags: ["nodejs_compat"] },

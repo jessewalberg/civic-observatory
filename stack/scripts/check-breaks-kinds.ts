@@ -16,7 +16,6 @@ export const INFRA = "scripts/infra.ts";
 export const STACK = "alchemy.run.ts";
 export const REMOTE = "scripts/remote-d1.ts";
 export const LOAD = "scripts/load-docket.ts";
-export const MOVE = "scripts/production-domain.ts";
 export const LIVE = "scripts/check-production.ts";
 export const LOG = "scripts/public-log.ts";
 export const ALCHEMY = "scripts/alchemy-output.ts";

@@ -8,7 +8,7 @@ import {
 	TOWN_PAGES,
 	VENDORS,
 } from "./check-production-page";
-import { SITE, workersDev } from "./cloudflare-api";
+import { SITE } from "./cloudflare-api";
 import { type Docket, MIN_ITEMS, readDocket } from "./docket-health";
 import {
 	classOf,
@@ -76,28 +76,21 @@ export function serverFnInit(base: string): RequestInit {
 export function resolveTarget(opts: {
 	where: string;
 	mode: string;
-	own: boolean;
 	onDomain: boolean;
 	addressIsGood: boolean;
 	expected: string;
 	access: Record<string, string>;
 }): { base: string; local: boolean } {
 	if (process.argv.length !== 4 || !opts.addressIsGood)
-		fail`Use: bun scripts/check-production.ts workers.dev cutover | ${word(ORIGIN)} reachable|cutover|release | https://<host> preview`;
-	if (
-		opts.own
-			? opts.mode !== "cutover"
-			: !["reachable", "cutover", "release", "preview"].includes(opts.mode)
-	)
-		fail`The last argument is cutover, release, reachable or preview.`;
-	const base = opts.own ? workersDev() : opts.onDomain ? SITE() : opts.where;
+		fail`Use: bun scripts/check-production.ts ${word(ORIGIN)} release | https://<host> preview`;
+	if (!["release", "preview"].includes(opts.mode))
+		fail`The last argument is release or preview.`;
+	const base = opts.onDomain ? SITE() : opts.where;
 	const local = base.startsWith("http://127.0.0.1");
-	if (opts.mode !== "reachable") {
-		if (!/^[0-9a-f]{40}$/.test(opts.expected))
-			fail`Set APP_RELEASE to the full deployed commit SHA.`;
-		if (Object.values(opts.access).includes(""))
-			fail`Set CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (the preview's verifier token).`;
-	}
+	if (!/^[0-9a-f]{40}$/.test(opts.expected))
+		fail`Set APP_RELEASE to the full deployed commit SHA.`;
+	if (Object.values(opts.access).includes(""))
+		fail`Set CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (the preview's verifier token).`;
 	return { base, local };
 }
 
@@ -164,7 +157,7 @@ export function checkWholePageMeta(
 export function checkHealthCore(
 	{ expect, header, ours }: CheckCallbacks,
 	health: Answer,
-	opts: { expected: string; mode: string; preview: boolean },
+	opts: { expected: string; preview: boolean },
 ): Docket | null {
 	ours(health);
 	const said = readDocket(health.body);
@@ -184,9 +177,7 @@ export function checkHealthCore(
 		told`/api/health: the database is ${said.database === "unreachable" ? told`unreachable` : told`unstated`}`,
 	);
 	expect(
-		opts.mode === "cutover"
-			? said.signup === "closed"
-			: said.signup === "closed" || said.signup === "open",
+		said.signup === "closed" || said.signup === "open",
 		told`/api/health: sign-up is ${said.signup === "open" ? told`open` : told`unstated`}`,
 	);
 	expect(

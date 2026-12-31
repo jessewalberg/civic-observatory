@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { OLD_FUNCTIONS } from "../src/lib/site";
 import type { BuiltWorker } from "./built-worker";
 import {
 	ACCESS_COOKIE,
@@ -10,7 +11,7 @@ import {
 	listen,
 	root,
 } from "./check-release-harness";
-import { CALL } from "./check-release-red-a";
+import { CALL, OLD_CALL } from "./check-release-red-a";
 
 function buildPreviewRed(
 	behindAccess: (breaks: Breaks, open?: boolean) => () => Promise<string>,
@@ -53,6 +54,16 @@ function buildPreviewRed(
 			"the limit is not bound",
 			"a call: the limit (60 a minute) is not bound",
 			behindAccess(at(CALL, header("ratelimit-policy"))),
+		],
+		[
+			"the old function path's 404 has no policy",
+			`${OLD_FUNCTIONS}/x: content-security-policy is missing`,
+			behindAccess(at(OLD_CALL, header("content-security-policy"))),
+		],
+		[
+			"the old function path's 404 is another commit's",
+			`${OLD_FUNCTIONS}/x: x-commit-sha is another commit`,
+			behindAccess(at(OLD_CALL, header("x-commit-sha", "7".repeat(40)))),
 		],
 		[
 			"a page sets a cookie beside Access's",

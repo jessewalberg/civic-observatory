@@ -24,11 +24,8 @@ import {
 	productionCases,
 } from "./check-release-production";
 import { type Job, rehearse, type Workflow } from "./check-release-rehearse";
-import { SCENARIOS_A } from "./check-release-scenarios-a";
-import { SCENARIOS_B } from "./check-release-scenarios-b";
-import { SCENARIOS_C } from "./check-release-scenarios-c";
+import { SCENARIOS } from "./check-release-scenarios";
 import { startTiming } from "./check-release-timing";
-import { GIVE_BACK_STEP, MOVE_STEP } from "./cloudflare-api";
 import { enlarged, loadInto, readBundleFile } from "./harness";
 
 declare const Bun: { YAML: { parse(text: string): unknown } };
@@ -42,10 +39,6 @@ const DEPLOY =
 	/\b(?:wrangler\s+(?:pages\s+)?deploy|(?:bun|npm|pnpm|yarn)(?:\s+run)?\s+deploy\b|(?:bash|sh)\s+\S*deploy\S*|\.\/\S*deploy\S*)/i;
 const PUTS =
 	/wrangler(?:\.js)?["']?,?\s+["']?(?:pages|deploy|versions|secret|triggers|publish|delete|d1["',\s]+(?:execute|migrations)[^\n]*--remote)|--remote\b|alchemy\/bin\/cli|bunx?\s+alchemy|npx\s+alchemy/;
-
-const MOVES = "steps.inspect.outputs.move == 'true'";
-const CUTOVER = "steps.inspect.outputs.cutover == 'true'";
-const SECRET = "${{ secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN }}";
 
 function checkReadOnlyWorkflow(name: string) {
 	const workflow = readWorkflow(name);
@@ -111,8 +104,8 @@ function checkProductionHeader(source: string, workflow: Workflow, job: Job) {
 	);
 	check(
 		same(workflow.permissions, {}) &&
-			same(job.permissions, { contents: "read", actions: "read" }),
-		"production.yml: no permission but the job's two reads",
+			same(job.permissions, { contents: "read" }),
+		"production.yml: no permission but the job's one read",
 	);
 	const uses = job.steps.filter(({ uses }) => uses);
 	check(
@@ -157,52 +150,32 @@ function checkProductionSteps(
 		) && !JSON.stringify(job.env).includes("secrets."),
 		"production.yml: install, audit, lint, build, types and the checks come before any step with a secret",
 	);
-	const [inspect, ...after] = job.steps.slice(credentialed);
+	const after = job.steps.slice(credentialed);
 	check(
-		inspect?.run === "bun scripts/production-domain.ts inspect" &&
-			same(
-				after.map(({ run, if: when }) => [run, when ?? ""]),
-				[
-					["bun scripts/check-production.ts https://civicobservatory.com reachable", MOVES],
-					["bun run deploy:production:ci", MOVES],
-					["bun scripts/await-docket.ts", MOVES],
-					["bun scripts/check-production.ts workers.dev cutover", MOVES],
-					["bun scripts/production-domain.ts move", MOVES],
-					["bun run deploy:production:ci", ""],
-					['bun scripts/check-production.ts https://civicobservatory.com "$CHECK_MODE"', ""],
-					["bun scripts/production-domain.ts restore", `(failure() || cancelled()) && ${CUTOVER}`],
-				],
-			),
-		"production.yml: inspect, then the cutover in its order, only the apply and the check on every push, and the give-back until a run has finished the cutover",
+		same(
+			after.map(({ run, if: when }) => [run, when ?? ""]),
+			[
+				["bun run deploy:production:ci", ""],
+				["bun scripts/check-production.ts https://civicobservatory.com release", ""],
+			],
+		),
+		"production.yml: after the credential, the apply and the check of the live site, unconditional, in that order and nothing else",
 		JSON.stringify(after.map(({ run, if: when }) => [run, when ?? ""]), null, 1),
-	);
-	const named = (name: string) => job.steps.filter((step) => step.name === name);
-	const [move, back] = [named(MOVE_STEP), named(GIVE_BACK_STEP)];
-	check(
-		move.length === 1 &&
-			move[0]?.id === "move" &&
-			move[0].run === "bun scripts/production-domain.ts move" &&
-			back.length === 1 &&
-			back[0]?.run === "bun scripts/production-domain.ts restore" &&
-			same(back[0].env, {
-				CLOUDFLARE_API_TOKEN: SECRET,
-				MOVE_OUTCOME: "${{ steps.move.outcome }}",
-				MOVE_ASKED: "${{ steps.move.outputs.asked }}",
-				MOVE_UNANSWERED: "${{ steps.move.outputs.unanswered }}",
-				CARRIES_ON: "${{ steps.inspect.outputs.carries_on }}",
-			}),
-		"production.yml: the move and the give-back have the names later runs look for, and the give-back is told what this run moved or carries on",
-		JSON.stringify([move, back], null, 1),
 	);
 	const deploys = job.steps.filter((step) => DEPLOY.test(step.run ?? ""));
 	check(
-		deploys.length === 2 &&
-			deploys.every((step) => step.run === "bun run deploy:production:ci") &&
+		deploys.length === 1 &&
+			deploys[0]?.run === "bun run deploy:production:ci" &&
 			scripts["deploy:production:ci"] === "bun scripts/infra.ts deploy --yes" &&
-			deploys[0]?.env?.PRODUCTION_DOMAIN === "unmanaged" &&
-			deploys[1]?.env?.PRODUCTION_DOMAIN === undefined &&
-			deploys[1]?.if === undefined,
-		"a card's reader of the workflow sees the two applies, the second unconditional, and nothing else",
+			deploys[0]?.env?.PRODUCTION_DOMAIN === undefined &&
+			deploys[0]?.if === undefined,
+		"a card's reader of the workflow sees the one apply, unconditional, and nothing else",
+	);
+	check(
+		!/civic-observatory\b(?!\.)(?<!jessewalberg\/civic-observatory)|production-domain|await-docket|CHECK_MODE|EXPECT_DOCKET/.test(
+			source.replace(/jessewalberg\/civic-observatory/g, ""),
+		),
+		"production.yml: no step, name or variable of the finished cutover is left",
 	);
 	checkProductionSecrets(source, job, runs);
 }
@@ -212,25 +185,12 @@ function checkProductionSecrets(source: string, job: Job, runs: string[]) {
 		.filter((step) => JSON.stringify(step.env ?? {}).includes("secrets."))
 		.map((step) => step.run);
 	check(
-		same(knows, [
-			"bun scripts/production-domain.ts inspect",
-			"bun run deploy:production:ci",
-			"bun scripts/production-domain.ts move",
-			"bun run deploy:production:ci",
-			"bun scripts/production-domain.ts restore",
-		]) &&
+		same(knows, ["bun run deploy:production:ci"]) &&
 			(source.match(/secrets\.\w+/g) ?? []).every(
 				(secret) => secret === "secrets.CLOUDFLARE_PRODUCTION_DEPLOY_TOKEN",
 			) &&
-			same(
-				job.steps
-					.filter((step) =>
-						JSON.stringify(step.env ?? {}).includes("github.token"),
-					)
-					.map(({ id }) => id),
-				["inspect"],
-			),
-		"production.yml: one secret, the deploy token, which reaches only the steps that call Cloudflare; GitHub's read token reaches the inspection alone",
+			!source.includes("github.token"),
+		"production.yml: one secret, the deploy token, which reaches only the apply; no GitHub token is read",
 	);
 	check(
 		!runs.some((run) => run.includes("${{")),
@@ -332,7 +292,6 @@ function workflowFacts(): Job {
 	return job;
 }
 
-const SCENARIOS = [...SCENARIOS_A, ...SCENARIOS_B, ...SCENARIOS_C];
 const CASE = process.env.STACK_RELEASE_CASE ?? "";
 const chosen = ({ name }: { name: string }) =>
 	CASE.split("|").some((part) => name.includes(part));
@@ -373,9 +332,15 @@ async function main() {
 			await productionCases(stage("production"), bundle.items.length)
 		).filter(chosen);
 		const preview = previewCases(stage("preview")).filter(chosen);
-		const others = OTHER_DATA.flatMap(({ name, data, red }) =>
-			dataCases(stage(name), name, data(), red),
-		).filter(chosen);
+		const others = (
+			await Promise.all(
+				OTHER_DATA.map(({ name, red }) =>
+					dataCases(stage(name), name, red),
+				),
+			)
+		)
+			.flat()
+			.filter(chosen);
 		const scenarios = SCENARIOS.filter(chosen);
 		if (
 			CASE &&

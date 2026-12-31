@@ -131,16 +131,15 @@ async function declared(env: Env): Promise<Declared> {
 
 /** What each stage declares (README.md, "Stages and release"). */
 async function checkStages() {
-	const [live, first, preview_] = await Promise.all([
+	const [live, preview_] = await Promise.all([
 		declared(production),
-		declared({ ...production, PRODUCTION_DOMAIN: "unmanaged" }),
 		declared(preview),
 	]);
-	for (const [name, good] of stageFacts(root, HEAD, live, first, preview_)) {
+	for (const [name, good] of stageFacts(root, HEAD, live, preview_)) {
 		if (!name.includes(CASE)) continue;
 		if (!good)
 			throw new Error(
-				`check:guard failed: ${name}\n${JSON.stringify({ live, first, preview: preview_ }, null, 1)}`,
+				`check:guard failed: ${name}\n${JSON.stringify({ live, preview: preview_ }, null, 1)}`,
 			);
 		cases += 1;
 		console.log(`ok - declared: ${name}`);

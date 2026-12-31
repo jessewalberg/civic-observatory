@@ -6,51 +6,30 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
-	statSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { BuiltWorker } from "./built-worker";
 import {
-	ATTACHMENT,
 	check,
-	GITHUB_TOKEN,
 	HEAD,
-	NEW,
-	OLD,
 	PRIVATE,
-	repository,
 	root,
-	STRANGER,
 	start,
 	strangeWords,
 	TOKEN,
 } from "./check-release-harness";
-import {
-	startCloudflare,
-	startGithub,
-	startOrigins,
-} from "./check-release-mocks";
+import { startCloudflare, startOrigins } from "./check-release-mocks";
 import {
 	CLI,
 	type Job,
 	type Scenario,
 	type State,
 	type Step,
-	safeCheck,
 } from "./check-release-types";
 
-export {
-	EARLY,
-	FINISHED,
-	GAVE_BACK,
-	type Job,
-	LOST,
-	type Scenario,
-	UNCONFIRMED,
-	type Workflow,
-} from "./check-release-types";
+export type { Job, Scenario, Workflow } from "./check-release-types";
 
 function makeEvaluator(
 	stepOutputs: Record<string, Record<string, string>>,
@@ -65,7 +44,6 @@ function makeEvaluator(
 		if (scope === "secrets") return secrets[key] ?? "";
 		if (name === "github.repository") return "jessewalberg/civic-observatory";
 		if (name === "github.sha") return HEAD;
-		if (name === "github.token") return GITHUB_TOKEN;
 		if (scope === "steps" && kind === "outcome") return outcomes[key] ?? "";
 		if (scope === "steps" && kind === "outputs")
 			return stepOutputs[key]?.[output] ?? "";
@@ -132,10 +110,10 @@ function setupRehearsalDir() {
 	return { directory, outside, outputs: join(directory, "outputs") };
 }
 
-function makeLogCollector(scenario: Scenario, state: State) {
+function makeLogCollector(state: State) {
 	const shown: string[] = [];
 	const raw: string[] = [];
-	const masks = [TOKEN, GITHUB_TOKEN];
+	const masks = [TOKEN];
 	const publish = (line: string) =>
 		shown.push(
 			masks.reduce((safe_, hidden) => safe_.replaceAll(hidden, "***"), line),
@@ -145,16 +123,6 @@ function makeLogCollector(scenario: Scenario, state: State) {
 			const masked = /^::add-mask::(.+)$/.exec(line)?.[1];
 			if (masked && PRIVATE.includes(masked)) {
 				masks.push(masked);
-				continue;
-			}
-			const kept = /^The full text of what was answered: (.+)$/.exec(line)?.[1];
-			if (kept && scenario.byHandRead) {
-				if (
-					(statSync(kept).mode & 0o777) !== 0o600 ||
-					resolve(kept).startsWith(repository) ||
-					!readFileSync(kept, "utf8").includes(ATTACHMENT)
-				)
-					state.wrong.push(`the operator's file is not as it must be: ${kept}`);
 				continue;
 			}
 			if (line.trimStart().startsWith("::"))
@@ -174,11 +142,9 @@ interface StepRunCtx {
 	outside: string;
 	outputs: string;
 	origins: {
-		github: string;
 		cloudflare: string;
 		live: string;
 		plain: string;
-		dev: string;
 		alchemy: string;
 	};
 	expand: (written: string) => string;
@@ -191,16 +157,6 @@ interface StepRunCtx {
 async function runRehearsalStep(ctx: StepRunCtx, step: Step, runCmd: string) {
 	const { scenario, state, directory, outside, outputs, origins } = ctx;
 	const name = step.name ?? runCmd;
-	if (runCmd.endsWith(" restore")) {
-		state.gaveBack = true;
-		state.hiccups = scenario.hiccups ?? 0;
-	}
-	if (scenario.byHand && runCmd.endsWith(scenario.byHand.before)) {
-		const { holder, detaches, deletes, blockGone } = scenario.byHand;
-		state.holder = detaches ? undefined : (holder ?? state.holder);
-		if (deletes) state.workers.delete(deletes);
-		if (blockGone) state.block = false;
-	}
 	writeFileSync(outputs, "");
 	const env = Object.fromEntries(
 		Object.entries({ ...ctx.job.env, ...step.env }).map(([key, written]) => [
@@ -219,21 +175,19 @@ async function runRehearsalStep(ctx: StepRunCtx, step: Step, runCmd: string) {
 			HOME: directory,
 			RUNNER_TEMP: join(directory, "temp"),
 			TMPDIR: outside,
-			GITHUB_ACTIONS: scenario.byHandRead ? undefined : "true",
+			GITHUB_ACTIONS: "true",
 			RUNNER_ENVIRONMENT: "github-hosted",
 			GITHUB_EVENT_NAME: "push",
 			GITHUB_REF: "refs/heads/main",
 			GITHUB_REPOSITORY: "jessewalberg/civic-observatory",
 			GITHUB_RUN_ID: "1001",
-			GITHUB_RUN_ATTEMPT: `${(scenario.earlierAttempts?.length ?? 0) + 1}`,
+			GITHUB_RUN_ATTEMPT: "1",
 			GITHUB_WORKFLOW_REF:
 				"jessewalberg/civic-observatory/.github/workflows/production.yml@refs/heads/main",
 			GITHUB_OUTPUT: outputs,
-			GITHUB_API_URL: origins.github,
 			CLOUDFLARE_API: origins.cloudflare,
 			SITE_ORIGIN: origins.live,
 			PLAIN_ORIGIN: origins.plain,
-			WORKERS_DEV_ORIGIN: origins.dev,
 			REHEARSAL_ALCHEMY: origins.alchemy,
 			...env,
 		},
@@ -270,20 +224,9 @@ async function runRehearsalStep(ctx: StepRunCtx, step: Step, runCmd: string) {
 
 function createInitialState(scenario: Scenario): State {
 	return {
-		holder: scenario.holder,
 		block: scenario.block !== "gone",
-		late: scenario.pending ? [scenario.pending] : [],
-		githubHiccups: scenario.githubHiccups ?? 0,
-		stale: 0,
-		staleHolder: undefined,
-		workers: new Set([OLD, ...(scenario.holder === NEW ? [NEW] : [])]),
-		devOn: false,
-		asks: 0,
-		moved: false,
 		events: [],
-		hiccups: 0,
 		wrong: [],
-		gaveBack: false,
 		interrupted: false,
 	};
 }
@@ -299,19 +242,12 @@ function finishRehearsal(
 	shown: string[],
 	raw: string[],
 ) {
-	for (const to of state.late) {
-		state.holder = to;
-		state.events.push(`domain to ${to === NEW ? "new" : "old"}, late`);
-		safeCheck(state);
-	}
 	const ended = {
 		job: cancelled ? "cancelled" : failed ? "failure" : "success",
-		holder: state.holder,
 		block: state.block ? "on" : "gone",
 		events: state.events,
-		gaveBack: state.gaveBack,
 	};
-	if (!scenario.byHandRead && readdirSync(outside).length > 0)
+	if (readdirSync(outside).length > 0)
 		state.wrong.push("a run kept somebody else's words in a file");
 	rmSync(outside, { recursive: true, force: true });
 	rmSync(directory, { recursive: true, force: true });
@@ -327,7 +263,7 @@ function finishRehearsal(
 			[scenario.says ?? []].flat().every((said) => log.includes(said)) &&
 			leaks.length === 0 &&
 			strange.length === 0,
-		`${scenario.name}: ${ended.job}; the domain is on ${ended.holder === STRANGER ? "a stranger's Worker" : (ended.holder ?? "no Worker")}, the block is ${ended.block}; ${ended.events.join(", ") || "nothing happened"}; give-back step ${ended.gaveBack ? "ran" : "skipped"}; nothing private printed`,
+		`${scenario.name}: ${ended.job}; the block is ${ended.block}; ${ended.events.join(", ") || "nothing happened"}; nothing private printed`,
 		`${JSON.stringify({ ended, expected: scenario.ends, wrong: state.wrong, says: scenario.says, leaks, strange, items }, null, 1)}\n${log}`,
 	);
 }
@@ -341,12 +277,7 @@ export async function rehearse(
 	const { directory, outside, outputs } = setupRehearsalDir();
 	const state = createInitialState(scenario);
 	const cloudflare = await startCloudflare(scenario, state);
-	const github = await startGithub(job, scenario, state);
-	const { dev, live, plain, alchemy } = await startOrigins(
-		worker,
-		scenario,
-		state,
-	);
+	const { live, plain, alchemy } = await startOrigins(worker, scenario, state);
 	const stepOutputs: Record<string, Record<string, string>> = {};
 	const outcomes: Record<string, string> = {};
 	let failed = false;
@@ -355,12 +286,7 @@ export async function rehearse(
 		failed,
 		cancelled,
 	}));
-	const { shown, raw, publish, take } = makeLogCollector(scenario, state);
-	const readStep: Step = {
-		name: "by hand",
-		run: "bun scripts/production-domain.ts inspect",
-		env: { CLOUDFLARE_API_TOKEN: TOKEN, GITHUB_TOKEN },
-	};
+	const { shown, raw, publish, take } = makeLogCollector(state);
 	const stepCtx: StepRunCtx = {
 		job,
 		scenario,
@@ -368,14 +294,14 @@ export async function rehearse(
 		directory,
 		outside,
 		outputs,
-		origins: { github, cloudflare, live, plain, dev, alchemy },
+		origins: { cloudflare, live, plain, alchemy },
 		expand,
 		publish,
 		take,
 		outcomes,
 		stepOutputs,
 	};
-	for (const step of scenario.byHandRead ? [readStep] : job.steps) {
+	for (const step of job.steps) {
 		if (!step.run) continue;
 		if (!runsNow(step.if)) {
 			if (step.id) outcomes[step.id] = "skipped";

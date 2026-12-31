@@ -19,13 +19,6 @@ import { STAGES } from "./release-words";
 
 export type StageName = (typeof STAGES)[number];
 
-// Production has one phase and, at the first cutover, two applies: `unmanaged`
-// deploys the Worker and leaves the domain with the old one, so it can be loaded
-// and checked on workers.dev before the domain moves; `managed`, the default and
-// every later release, declares the domain.
-export const PRODUCTION_DOMAINS = ["managed", "unmanaged"] as const;
-export type ProductionDomain = (typeof PRODUCTION_DOMAINS)[number];
-
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 // Local Git only: call before Alchemy can build or contact providers.
@@ -114,11 +107,6 @@ export function readInfrastructure() {
 	const release = process.env.APP_RELEASE ?? "";
 	if (!/^[a-f0-9]{40}$/.test(release))
 		fail`Set APP_RELEASE to the full reviewed commit SHA.`;
-	const domain = process.env.PRODUCTION_DOMAIN?.trim() || undefined;
-	if (stage !== "production" && domain)
-		fail`PRODUCTION_DOMAIN applies only to the production stage.`;
-	if (domain && !PRODUCTION_DOMAINS.includes(domain as ProductionDomain))
-		fail`Set PRODUCTION_DOMAIN to managed or unmanaged.`;
 	// An apply, by any path, runs only from a clean tree whose HEAD is APP_RELEASE,
 	// the release marker the Worker serves, and a production apply only in the
 	// production job. Every other command of Alchemy's is refused for both stages and
@@ -137,7 +125,6 @@ export function readInfrastructure() {
 		accountId,
 		profile,
 		release,
-		productionDomain: (domain ?? "managed") as ProductionDomain,
 	};
 }
 
